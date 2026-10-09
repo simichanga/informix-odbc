@@ -1369,6 +1369,15 @@ The full sequence, in order:
    across tables/sbspaces comes from always calling `col_sbinfo` with a
    fixed, environment-independent template (`kSmartLobSpecTemplate`),
    letting the server resolve the column-specific details itself.
+   Confirmed live across two different sbspaces, not just the one every
+   other smart-LOB check in this repo happens to use
+   (`agent/testclient/main.go`'s `lob-demo`): a column declared `put ... in
+   (sbspace1)` and a second column with no `put` clause at all (the
+   server's own configured default sbspace, a genuinely different one -
+   see `onstat -d`) both create/write/read correctly through the same
+   `createSmartLob` code path, with no special-casing for which sbspace -
+   proving the resolution is real, not an artifact of `sbspace1` happening
+   to be reachable from the fixed template some other way.
    - First param: the column name as a self-describing `lvarchar` (wire type
      `43`, `ExtendedTypeName="lvarchar"`, `[4-byte length][ASCII bytes]`).
    - Second param: `ifx_lo_spec` (UDT, `ifxtype::kUdt`=44, ExtendedOwner=`""`,

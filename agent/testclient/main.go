@@ -577,6 +577,49 @@ func runLobDemo(ctx context.Context, client pb.IfxAgentClient, connID string) er
 		return fmt.Errorf("smart LOB bind via UPDATE: expected a table-name-recovery error, got: %v", err)
 	}
 	log.Printf("lob-demo: smart LOB bind via an unsupported statement shape (UPDATE) correctly rejected: %v", err)
+
+	// The whole point of informix.ifx_lo_col_sbinfo (see sqli/connection.cpp's
+	// createSmartLob and docs/protocol-notes.md) is that createSmartLob
+	// sends one fixed, environment-independent template and lets the server
+	// resolve the column's *actual* sbspace - every smart LOB check above
+	// only exercises a column explicitly declared "put ... in (sbspace1)",
+	// so it can't distinguish "col_sbinfo genuinely resolves per column"
+	// from "sbspace1 happens to be baked into the template and nothing else
+	// was ever tried." Prove the resolution is real by using a column with
+	// NO put clause at all (the server's own configured default sbspace,
+	// a different one - see onstat -d - from sbspace1).
+	dropSmartDefault := func() { _, _, _, _ = executeQuery(ctx, client, connID, "drop table agent_smart_lob_probe2", nil) }
+	_, _, _, _ = executeQuery(ctx, client, connID, "drop table agent_smart_lob_probe2", nil)
+	if _, _, _, err := executeQuery(ctx, client, connID,
+		"create table agent_smart_lob_probe2 (id integer, b blob)", nil); err != nil {
+		return fmt.Errorf("create default-sbspace smart LOB table: %w", err)
+	}
+	defer dropSmartDefault()
+
+	defaultSbspacePayload := []byte("smart LOB content in the server's default sbspace, not sbspace1\n")
+	defaultBlobParam := &pb.Param{ParameterType: sqlLongVarBinary,
+		Value: &pb.Value{Kind: &pb.Value_BytesValue{BytesValue: defaultSbspacePayload}}}
+	if _, _, doneRowCount, err := executeQuery(ctx, client, connID,
+		"insert into agent_smart_lob_probe2 values (?, ?)",
+		[]*pb.Param{textParam(sqlInteger, "1"), defaultBlobParam}); err != nil {
+		return fmt.Errorf("default-sbspace smart LOB insert: %w", err)
+	} else if doneRowCount != 1 {
+		return fmt.Errorf("default-sbspace smart LOB insert reported row_count=%d, want 1", doneRowCount)
+	}
+	_, defaultRows, _, err := executeQuery(ctx, client, connID, "select b from agent_smart_lob_probe2 where id = 1", nil)
+	if err != nil {
+		return fmt.Errorf("default-sbspace smart LOB select: %w", err)
+	}
+	if len(defaultRows) != 1 {
+		return fmt.Errorf("default-sbspace smart LOB select returned %d row(s), want 1", len(defaultRows))
+	}
+	defaultGot, ok := defaultRows[0][0].GetValue().GetKind().(*pb.Value_BytesValue)
+	if defaultRows[0][0].GetIsNull() || !ok || string(defaultGot.BytesValue) != string(defaultSbspacePayload) {
+		return fmt.Errorf("default-sbspace smart LOB: content mismatch")
+	}
+	log.Println("lob-demo: smart LOB bind+read round-tripped correctly against a column with NO put clause " +
+		"(server default sbspace, not sbspace1) - confirms ifx_lo_col_sbinfo resolves per column, " +
+		"not just for the one sbspace every other check here uses")
 	return nil
 }
 
