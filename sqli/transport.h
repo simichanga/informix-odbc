@@ -31,7 +31,20 @@ public:
     TcpSocket(TcpSocket&& other) noexcept;
     TcpSocket& operator=(TcpSocket&& other) noexcept;
 
-    [[nodiscard]] static std::expected<TcpSocket, Error> connect(const std::string& host, int port);
+    // `useTls` wraps the connection in TLS (Informix's `onsocssl` protocol -
+    // a standard TLS handshake immediately after the TCP connect, with the
+    // plaintext SQLI protocol running unchanged inside the tunnel above
+    // this layer - confirmed live via `openssl s_client` against a real
+    // Informix onsocssl listener, see docs/protocol-notes.md's SSL section)
+    // before any SQLI bytes are sent. Linux-only for now - requesting TLS
+    // on Windows returns a real error rather than silently connecting in
+    // plaintext (no OpenSSL dependency on Windows builds at all; see
+    // sqli/CMakeLists.txt). Certificate verification is NOT yet performed
+    // (SSL_VERIFY_NONE - see transport.cpp's connect()) - encrypts the
+    // wire, does not yet authenticate the server; a documented, deliberate
+    // gap for this pass, not an oversight.
+    [[nodiscard]] static std::expected<TcpSocket, Error> connect(const std::string& host, int port,
+                                                                   bool useTls = false);
 
     [[nodiscard]] std::expected<void, Error> writeAll(std::span<const std::byte> data);
     [[nodiscard]] std::expected<void, Error> readExact(std::span<std::byte> out);
@@ -44,8 +57,16 @@ public:
 
 private:
     explicit TcpSocket(SocketHandle fd) : fd_(fd) {}
+    TcpSocket(SocketHandle fd, void* ssl, void* sslCtx) : fd_(fd), ssl_(ssl), sslCtx_(sslCtx) {}
 
     SocketHandle fd_ = kInvalid;
+    // SSL*/SSL_CTX*, opaque here so this header (included from driver/,
+    // which also builds on Windows) never needs an OpenSSL include -
+    // transport.cpp is the only translation unit that knows the real
+    // types, and only on non-Windows. Both null when the connection isn't
+    // using TLS.
+    void* ssl_ = nullptr;
+    void* sslCtx_ = nullptr;
 };
 
 } // namespace ifxsqli
