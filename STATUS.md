@@ -821,18 +821,26 @@ polish don't block that.
    that actually matter for BOP's "subprocess crash is just a dead child,
    but a *graceful* exit shouldn't look like a crash" rationale.
 
+   **Fractional-second TIMESTAMP bind through this RPC specifically is
+   now confirmed live too** (`agent/testclient/main.go`'s
+   `-params-demo` now includes a dedicated `YEAR TO FRACTION(5)`
+   check): a bound `"2024-06-15 13:45:52.12345"` round-trips byte-exact.
+   This was already independently confirmed through the ODBC surface
+   (`bind_encode.cpp`'s `SQL_TYPE_TIMESTAMP` branch, which this RPC
+   reuses unchanged - see item 3 above); this just closes the "not yet
+   through `ifx-agent` directly" gap that distinction left open.
+
    **Not yet done**, still explicit follow-on scope: INTERVAL bind
    (`encodeBindParam` deliberately doesn't accept INTERVAL as text - see
    `bind_encode.h`'s own reasoning - so this needs a structured
-   representation, not `Value`'s current text/bytes shape); fractional-
-   second `TIMESTAMP` bind (only whole-second `YEAR TO SECOND` is
-   confirmed live through this RPC - `bind_encode.cpp`'s
-   `SQL_TYPE_TIMESTAMP` branch hardcodes `YEAR TO FRACTION(5)` when a
-   fraction is present, and that specific path is independently confirmed
-   live elsewhere, through the ODBC surface - see item 3 above - just not
-   yet through `ifx-agent` directly); and TLS/auth on the gRPC channel
-   itself (currently `grpc::InsecureServerCredentials()` - fine for a
-   local subprocess-over-loopback channel, not for anything else).
+   representation, not `Value`'s current text/bytes shape - only worth
+   doing if BOP's target schema actually has INTERVAL columns, which is
+   not yet known); and TLS/auth on the gRPC channel itself (currently
+   `grpc::InsecureServerCredentials()` - fine for today's local
+   subprocess-over-loopback deployment, but BOP backing up a *remote*
+   Informix server would put ifx-agent's own gRPC channel on a real
+   network, not just loopback - revisit once the deployment topology is
+   known, same as Windows driver registration above).
 
    **Smart LOB (BLOB/CLOB) bind is now done, confirmed live** - the
    `UNIMPLEMENTED` guard from the previous pass is now a real

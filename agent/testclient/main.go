@@ -128,6 +128,9 @@ func main() {
 		if err := runTxnDemo(ctx, client, connID, connectReq); err != nil {
 			log.Fatalf("txn-demo FAILED: %v", err)
 		}
+		if err := runFractionalTimestampDemo(ctx, client, connID); err != nil {
+			log.Fatalf("fractional-timestamp-demo FAILED: %v", err)
+		}
 	} else if *shutdownDemo {
 		if err := runShutdownDemo(ctx, client, connID, cmd); err != nil {
 			log.Fatalf("shutdown-demo FAILED: %v", err)
@@ -738,6 +741,52 @@ func runTxnDemo(ctx context.Context, client pb.IfxAgentClient, connID string, co
 
 	log.Println("txn-demo: a transactional smart LOB insert was correctly invisible after rollback and visible " +
 		"(byte-exact) after commit, checked from a second independent connection")
+	return nil
+}
+
+// runFractionalTimestampDemo confirms fractional-second TIMESTAMP bind
+// through this RPC specifically - STATUS.md flagged this as independently
+// confirmed live through the ODBC surface (driver/bind_encode.cpp's
+// SQL_TYPE_TIMESTAMP branch) but not yet through ifx-agent, since
+// runParamsDemo's own TIMESTAMP column/value above is whole-second only
+// (YEAR TO SECOND). Uses a YEAR TO FRACTION(5) column and a 5-digit
+// fraction - Informix DATETIME's finest resolution - so the bound text
+// should round-trip through convert.cpp's formatDatetime byte-exact, not
+// just close.
+func runFractionalTimestampDemo(ctx context.Context, client pb.IfxAgentClient, connID string) error {
+	drop := func() { _, _, _, _ = executeQuery(ctx, client, connID, "drop table agent_frac_ts_probe", nil) }
+	_, _, _, _ = executeQuery(ctx, client, connID, "drop table agent_frac_ts_probe", nil)
+
+	if _, _, _, err := executeQuery(ctx, client, connID,
+		"create table agent_frac_ts_probe (id integer, ts datetime year to fraction(5))", nil); err != nil {
+		return fmt.Errorf("create table: %w", err)
+	}
+	defer drop()
+
+	const wantText = "2024-06-15 13:45:52.12345"
+	params := []*pb.Param{textParam(sqlInteger, "1"), textParam(sqlTypeTimestamp, wantText)}
+	if _, _, doneRowCount, err := executeQuery(ctx, client, connID,
+		"insert into agent_frac_ts_probe values (?, ?)", params); err != nil {
+		return fmt.Errorf("insert: %w", err)
+	} else if doneRowCount != 1 {
+		return fmt.Errorf("insert reported row_count=%d, want 1", doneRowCount)
+	}
+
+	_, rows, _, err := executeQuery(ctx, client, connID, "select ts from agent_frac_ts_probe where id = 1", nil)
+	if err != nil {
+		return fmt.Errorf("select: %w", err)
+	}
+	if len(rows) != 1 {
+		return fmt.Errorf("select returned %d row(s), want 1", len(rows))
+	}
+	got := rows[0][0]
+	if got.GetIsNull() {
+		return fmt.Errorf("got NULL, want %q", wantText)
+	}
+	if gotText := got.GetValue().GetTextValue(); gotText != wantText {
+		return fmt.Errorf("fractional TIMESTAMP bind round trip: got %q, want %q", gotText, wantText)
+	}
+	log.Printf("fractional-timestamp-demo: YEAR TO FRACTION(5) bind+read round-tripped exactly (%q) through ifx-agent directly", wantText)
 	return nil
 }
 
