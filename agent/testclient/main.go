@@ -131,6 +131,9 @@ func main() {
 		if err := runFractionalTimestampDemo(ctx, client, connID); err != nil {
 			log.Fatalf("fractional-timestamp-demo FAILED: %v", err)
 		}
+		if err := runDecimalMatrixDemo(ctx, client, connID); err != nil {
+			log.Fatalf("decimal-matrix-demo FAILED: %v", err)
+		}
 	} else if *shutdownDemo {
 		if err := runShutdownDemo(ctx, client, connID, cmd); err != nil {
 			log.Fatalf("shutdown-demo FAILED: %v", err)
@@ -830,6 +833,74 @@ func runFractionalTimestampDemo(ctx context.Context, client pb.IfxAgentClient, c
 		return fmt.Errorf("fractional TIMESTAMP bind round trip: got %q, want %q", gotText, wantText)
 	}
 	log.Printf("fractional-timestamp-demo: YEAR TO FRACTION(5) bind+read round-tripped exactly (%q) through ifx-agent directly", wantText)
+	return nil
+}
+
+// runDecimalMatrixDemo exercises encodeDecimal/decodeDecimal (sqli/types.cpp)
+// across precision/scale combinations wider than runParamsDemo's single
+// DECIMAL(10,2)/"123.45" case: Informix's max DECIMAL precision (32 digits),
+// a value exercising the hundreds-complement negative-encoding path at that
+// width, an exact-zero at a nonzero scale (decodeDecimal's own documented
+// special case - canonical zero drops the sign and uses an all-zero
+// mantissa regardless of the literal's sign), and scale 0 (no fractional
+// part, so no trailing "." in the expected text at all). Each literal's
+// fractional digit count matches its column's declared scale exactly -
+// decodeDecimal pads/truncates fracPart to the column's scale, so a
+// mismatched digit count would make this test measure that truncation
+// instead of proving the round trip.
+func runDecimalMatrixDemo(ctx context.Context, client pb.IfxAgentClient, connID string) error {
+	drop := func() { _, _, _, _ = executeQuery(ctx, client, connID, "drop table agent_decimal_matrix_probe", nil) }
+	_, _, _, _ = executeQuery(ctx, client, connID, "drop table agent_decimal_matrix_probe", nil)
+
+	if _, _, _, err := executeQuery(ctx, client, connID,
+		`create table agent_decimal_matrix_probe (
+			id integer, d320 decimal(32,0), d3216 decimal(32,16), zero decimal(10,4), negwide decimal(32,16))`,
+		nil); err != nil {
+		return fmt.Errorf("create table: %w", err)
+	}
+	defer drop()
+
+	// Built programmatically, not as hand-typed literals, so the 32-digit
+	// precision/scale combinations are self-evidently the right digit
+	// count rather than easy to miscount by hand.
+	d320Val := strings.Repeat("9", 32)                    // decimal(32,0): 32 nines, no fraction
+	d3216Val := strings.Repeat("1", 16) + "." + strings.Repeat("9", 16) // decimal(32,16): 16+16 digits
+	negWideVal := "-" + strings.Repeat("8", 16) + "." + strings.Repeat("7", 16)
+
+	params := []*pb.Param{
+		textParam(sqlInteger, "1"),
+		textParam(sqlDecimal, d320Val),
+		textParam(sqlDecimal, d3216Val),
+		textParam(sqlDecimal, "0.0000"),
+		textParam(sqlDecimal, negWideVal),
+	}
+	if _, _, doneRowCount, err := executeQuery(ctx, client, connID,
+		"insert into agent_decimal_matrix_probe values (?, ?, ?, ?, ?)", params); err != nil {
+		return fmt.Errorf("insert: %w", err)
+	} else if doneRowCount != 1 {
+		return fmt.Errorf("insert reported row_count=%d, want 1", doneRowCount)
+	}
+
+	_, rowsGot, _, err := executeQuery(ctx, client, connID,
+		"select d320, d3216, zero, negwide from agent_decimal_matrix_probe where id = 1", nil)
+	if err != nil {
+		return fmt.Errorf("select: %w", err)
+	}
+	if len(rowsGot) != 1 {
+		return fmt.Errorf("select returned %d row(s), want 1", len(rowsGot))
+	}
+	want := []string{d320Val, d3216Val, "0.0000", negWideVal}
+	got := rowsGot[0]
+	for i, w := range want {
+		if got[i].GetIsNull() {
+			return fmt.Errorf("column %d: got NULL, want %q", i, w)
+		}
+		if g := got[i].GetValue().GetTextValue(); g != w {
+			return fmt.Errorf("column %d: got %q, want %q", i, g, w)
+		}
+	}
+	log.Println("decimal-matrix-demo: DECIMAL(32,0) all-nines, DECIMAL(32,16) at max precision+scale, " +
+		"an exact zero at scale 4, and a wide negative value (hundreds-complement path) all round-tripped exactly")
 	return nil
 }
 

@@ -565,7 +565,17 @@ Roughly in the order they'd bite a real application:
 13. **DECIMAL/DATETIME beyond the tested precision/qualifier range** are
     handled by a formula consistent with the confirmed cases, but aren't
     independently verified against a live capture for every possible
-    precision/qualifier combination.
+    precision/qualifier combination. Widened since this was first written:
+    `agent/testclient/main.go`'s `decimal-matrix-demo` now confirms
+    `DECIMAL(32,0)` (max precision, no fraction), `DECIMAL(32,16)` (max
+    precision *and* max scale at once), an exact zero at a nonzero scale,
+    and a wide negative value through the hundreds-complement encoding
+    path all round-trip exactly through `ifx-agent`; `fractional-
+    timestamp-demo` confirms `DATETIME YEAR TO FRACTION(5)` the same way
+    (see item 2's agent section above). Still not independently verified:
+    DATETIME qualifiers other than `YEAR TO SECOND`/`YEAR TO FRACTION(5)`
+    (e.g. `YEAR TO DAY`, `HOUR TO MINUTE`) and INTERVAL beyond what's
+    already confirmed elsewhere in this document.
 
 ## How this was verified (today, while writing this report)
 
