@@ -1,7 +1,10 @@
 # Status report
 
-Last verified: 2026-08-10 (re-built and re-tested end-to-end on both platforms
-as part of writing this report; see "How this was verified" below).
+Last verified: 2026-10-09 (re-built and re-tested end-to-end against the
+live dev container - unit tests plus `agent/testclient`'s full demo suite,
+including the new graceful-shutdown, fractional-timestamp, and
+decimal-matrix checks added that day; see "How this was verified" below
+and the agent integration section's own dated entries).
 
 ## TL;DR
 
@@ -31,7 +34,9 @@ Dynamic Server (Docker, IDS 14.10.FC7W1DE), including every NULL sentinel and
 DECIMAL's negative-value "hundred's complement" encoding. Full detail and the
 exact wire byte layouts are in `docs/protocol-notes.md`.
 
-**ODBC surface (`driver/`)**: 29 exported `SQL*` entry points, built as
+**ODBC surface (`driver/`)**: 35 exported `SQL*` entry points (grep
+`IFXODBC_EXPORT` in `driver/` for the current count, which has grown since
+this was first written and will keep growing), built as
 `ifxodbc.dll` (Windows) / `libifxodbc.so` (Linux). Most do real work; a few
 are accepted-but-inert stubs kept only so a Driver Manager doesn't get an
 error for calling something routine, called out explicitly below rather
@@ -603,6 +608,26 @@ notes:
 - **Windows native ODBC DM**: confirmed (not just per old notes) that it
   currently rejects this driver's `DRIVER={path}` connection string with
   `IM002`, a real, currently-open gap, not a stale claim.
+
+### Re-verified 2026-10-09 (Linux/WSL2 only - Windows not touched this pass)
+
+- Committed what had only existed in the working tree since the prior
+  session (`agent/`, `sqli/transport.cpp`'s TLS support) - see git log.
+- Clean WSL2 build with `-DIFX_BUILD_AGENT=ON`: **36/36 unit tests pass**.
+- `agent/testclient -params-demo` against the live dev container: every
+  existing check still passes, plus three new ones added this pass (the
+  `-shutdown-demo` RPC race, the `YEAR TO FRACTION(5)` bind check, the
+  `DECIMAL` precision/scale matrix, and a second smart-LOB check against a
+  column with no `put` clause) - see the agent integration section above
+  for what each confirms.
+- Found and corrected a real doc bug in the process: `transport.h`'s TLS
+  doc comment and `docker-compose.yml`'s port-9089 comment both claimed
+  SSL was confirmed live; `openssl s_client` against both exposed ports
+  and the container's own `sqlhosts` showed neither speaks TLS (9089 is
+  `drsoctcp`/DRDA; the real `onsocssl` listener on port 9090 isn't
+  exposed, and the server has no SSL keystore configured at all). Both
+  comments now say so. Windows build/Driver Manager path not re-verified
+  this pass - no reason to believe it regressed, just not touched.
 
 ## Suggested next steps, in priority order
 

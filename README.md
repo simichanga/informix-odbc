@@ -10,10 +10,15 @@ scratch, not derived from any vendor source code).
 ## Status
 
 **Working prototype, not yet production-grade.** Connect, prepare, execute,
-fetch, and single-column bind parameters all work end-to-end and are verified
-live against a real Informix server, through the real ODBC Driver Manager
-(not just unit tests). Transactions, catalog functions
-(`SQLTables`/`SQLColumns`), most bind-parameter types, Unicode, and Windows
+fetch, transactions, catalog functions (`SQLTables`/`SQLColumns`/
+`SQLGetTypeInfo`), and bind parameters for every MVP scalar type plus
+BOOLEAN/FLOAT/SMALLFLOAT/INTERVAL/both LOB families (simple BYTE/TEXT and
+smart BLOB/CLOB) all work end-to-end and are verified live against a real
+Informix server, through the real ODBC Driver Manager (not just unit
+tests). A separate `agent/` gRPC subprocess (`ifx-agent`) also wraps the
+`sqli/` protocol layer directly for a non-ODBC consumer (BOP, a backup
+tool) - see `STATUS.md` for that component's own status. DSN-based
+`SQLConnect`, `SQLPrimaryKeys`/`SQLStatistics`, Unicode, and Windows
 driver registration are not implemented yet.
 
 See [`STATUS.md`](STATUS.md) for the full status report: what's done,
@@ -36,6 +41,10 @@ dev container.
   `SQLAllocHandle`/`SQLDriverConnect`/... path an app would use.
 - `tests/`: unit tests (codecs) and integration tests (against a live
   Informix instance).
+- `agent/`: `ifx-agent`, a gRPC server wrapping `sqli/` directly (bypassing
+  the ODBC layer) for a non-ODBC consumer - see `STATUS.md`. Gated behind
+  the `IFX_BUILD_AGENT` CMake option (off by default; needs system
+  grpc/protobuf dev packages).
 - `docker/`: `docker-compose.yml` for a local dev Informix instance; see
   `docker/README.md` for confirmed connection details.
 
@@ -92,8 +101,10 @@ tests.
 ctest --test-dir build --output-on-failure
 ```
 
-Should print `100% tests passed` (12 tests: handshake encoding plus all 8
-scalar type codecs, run against frozen known-good byte captures).
+Should print `100% tests passed` (unit tests covering handshake encoding,
+every scalar type codec, bind-parameter encoding, and INSERT table-name
+parsing, run against frozen known-good byte captures - see `tests/` for
+the current count, which grows as coverage does).
 
 ### 4. Smoke-test against the live server, protocol-level (simplest, works on any platform)
 
