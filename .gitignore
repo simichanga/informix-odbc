@@ -23,6 +23,9 @@ jdbc-4.50.10.jar
 /agent/testclient/pb/
 /agent/testclient/testclient
 
+# Stray Claude Code terminal transcripts dropped at repo root
+*-this-session-is-being-continued-from-a-previous-c.txt
+
 # Editors / OS
 .vs/
 .vscode/
