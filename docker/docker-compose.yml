@@ -9,7 +9,12 @@ services:
       LICENSE: accept
     ports:
       - "9088:9088" # onsoctcp - the port this driver targets
-      - "9089:9089" # SSL variant, Phase 5
+      - "9089:9089" # drsoctcp (DRDA), per this image's own sqlhosts - NOT SSL.
+                    # The real onsocssl listener is port 9090 (unexposed here);
+                    # SSL also needs a keystore this image doesn't ship with a
+                    # configured concsm.cfg for. See sqli/transport.h's useTls
+                    # doc comment - TLS support is unit-tested but not yet
+                    # live-verified against a real onsocssl listener.
     volumes:
       - informix_data:/opt/ibm/data
     healthcheck:

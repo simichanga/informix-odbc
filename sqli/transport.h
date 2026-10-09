@@ -34,9 +34,18 @@ public:
     // `useTls` wraps the connection in TLS (Informix's `onsocssl` protocol -
     // a standard TLS handshake immediately after the TCP connect, with the
     // plaintext SQLI protocol running unchanged inside the tunnel above
-    // this layer - confirmed live via `openssl s_client` against a real
-    // Informix onsocssl listener, see docs/protocol-notes.md's SSL section)
-    // before any SQLI bytes are sent. Linux-only for now - requesting TLS
+    // this layer) before any SQLI bytes are sent. NOT yet confirmed against
+    // a real `onsocssl` listener: the dev container's exposed ports are
+    // 9088 (plain `onsoctcp`) and 9089, which its own sqlhosts lists as
+    // `drsoctcp` (DRDA), not SSL - the real `onsocssl` listener is port
+    // 9090, which docker-compose.yml does not expose, and the server has
+    // no SSL keystore configured (no concsm.cfg, only the unused
+    // concsm.example template). `openssl s_client` against both exposed
+    // ports confirms neither speaks TLS. This code is therefore
+    // unit-tested for the TLS wrapping logic itself but NOT live-verified
+    // end-to-end; treat as a documented gap, not a confirmed feature,
+    // until the dev container is extended with a real onsocssl listener.
+    // Linux-only for now - requesting TLS
     // on Windows returns a real error rather than silently connecting in
     // plaintext (no OpenSSL dependency on Windows builds at all; see
     // sqli/CMakeLists.txt). Certificate verification is NOT yet performed
