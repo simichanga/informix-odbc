@@ -852,6 +852,16 @@ polish don't block that.
    network, not just loopback - revisit once the deployment topology is
    known, same as Windows driver registration above).
 
+   **Also pending a BOP-side answer, not guessed at here**: whether
+   restore needs generated key retrieval at all. Item 8 above already
+   means a restore re-inserting a backed-up row's original SERIAL/
+   BIGSERIAL value (the verbatim Cell->Param echo this RPC is built
+   around - see `Value`'s doc comment in `ifx_agent.proto`) never needs a
+   server-generated key in the first place; wiring up the real "SGK"
+   request would only matter if some other part of BOP's restore flow
+   needs a *new*, server-assigned key instead of reproducing the
+   original one. Left open rather than assumed either way.
+
    **Smart LOB (BLOB/CLOB) bind is now done, confirmed live** - the
    `UNIMPLEMENTED` guard from the previous pass is now a real
    implementation, a faithful port of `driver/statement.cpp`'s
