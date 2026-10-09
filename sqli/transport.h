@@ -41,10 +41,12 @@ public:
     // 9090, which docker-compose.yml does not expose, and the server has
     // no SSL keystore configured (no concsm.cfg, only the unused
     // concsm.example template). `openssl s_client` against both exposed
-    // ports confirms neither speaks TLS. This code is therefore
-    // unit-tested for the TLS wrapping logic itself but NOT live-verified
-    // end-to-end; treat as a documented gap, not a confirmed feature,
-    // until the dev container is extended with a real onsocssl listener.
+    // ports confirms neither speaks TLS. This code compiles and links
+    // against OpenSSL but has NEITHER a unit test nor a live round trip
+    // exercising it (grepped tests/ - nothing references useTls/TLS/SSL);
+    // treat as an unverified gap, not a confirmed feature, until the dev
+    // container is extended with a real onsocssl listener and a test is
+    // written against it.
     // Linux-only for now - requesting TLS
     // on Windows returns a real error rather than silently connecting in
     // plaintext (no OpenSSL dependency on Windows builds at all; see
