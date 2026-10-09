@@ -1,0 +1,231 @@
+// Wire protocol for ifx-agent: a gRPC server (see agent/server_main.cpp)
+// that wraps sqli::SqliConnection/SqliStatement directly (not the ODBC
+// layer, to avoid a redundant translation step) so a Go host process (BOP's
+// eventual Informix plugin) can drive this driver as a subprocess instead
+// of linking it in-process. Chosen over a CGO shim or an existing Go ODBC
+// package specifically so BOP survives a driver crash (subprocess boundary)
+// and stays a pure-Go, C++-toolchain-free build (this driver ships as a
+// separately-built, separately-distributed binary, e.g. pulled from a
+// GitHub release, never vendored as source into BOP) - see STATUS.md's
+// integration-mechanism section for the full rationale.
+//
+// Connect/Disconnect/ExecuteQuery (read-only) proved the mechanism end to
+// end (process lifecycle, wire transport, sqli-layer wiring) first; a later
+// revision added bind parameters and backup-faithful row reads (see
+// Value's doc comment for the key design decision - a *shared* logical
+// representation for both directions, not raw wire bytes). This revision
+// adds explicit transaction control. Still deferred: INTERVAL bind,
+// smart-LOB/BLOB-CLOB bind, TLS/auth on the gRPC channel, graceful
+// shutdown - see STATUS.md's integration-mechanism section for the current
+// state of each.
+syntax = "proto3";
+
+package ifxagent;
+
+option go_package = "ifxagent/pb";
+
+service IfxAgent {
+  // Opens one sqli::SqliConnection and returns an opaque id used by every
+  // other RPC below. An ifx-agent process can hold more than one live
+  // connection at once (each Connect call gets its own id) even though the
+  // expected BOP usage is one connection per subprocess - this costs
+  // nothing and avoids baking a one-connection-per-process assumption into
+  // the wire protocol itself.
+  rpc Connect(ConnectRequest) returns (ConnectResponse);
+
+  // Sends SQ_EXIT (SqliConnection::disconnectOrderly) and forgets the id.
+  // Calling with an unknown/already-disconnected id is an error
+  // (NOT_FOUND), not a silent no-op, so a caller can detect a double
+  // disconnect.
+  rpc Disconnect(DisconnectRequest) returns (DisconnectResponse);
+
+  // Prepares `sql` (which may contain "?" placeholders), binds `params` in
+  // order (must match the placeholder count exactly - same COUNT-field
+  // contract SQLExecute enforces), executes, then streams back column
+  // metadata once (the first event) followed by one Row event per fetched
+  // row, in cursor order, and a final Done event carrying the row count.
+  // For a statement with no result set (INSERT/UPDATE/DELETE/DDL), only
+  // ColumnsMeta (zero columns) and Done are sent, with no Row events in
+  // between. `params` is empty for a statement with no placeholders.
+  rpc ExecuteQuery(ExecuteQueryRequest) returns (stream QueryEvent);
+
+  // Explicit transaction control (SqliConnection::beginTransaction/
+  // commitTransaction/rollbackTransaction - SQ_BEGIN/SQ_CMMTWORK/
+  // SQ_RBWORK). Without a BeginTransaction, each ExecuteQuery commits on
+  // its own (this driver's default per-statement autocommit, confirmed
+  // sufficient for e.g. createSmartLob - see STATUS.md) - these three RPCs
+  // exist so a caller (BOP restoring a batch of rows) can wrap several
+  // ExecuteQuery calls in one atomic unit instead. Calling
+  // CommitTransaction/RollbackTransaction with no transaction open, or
+  // BeginTransaction with one already open, is whatever
+  // sqli::SqliConnection's own methods do today (not specially guarded
+  // here) - see their doc comments in sqli/connection.h.
+  rpc BeginTransaction(TransactionRequest) returns (TransactionResponse);
+  rpc CommitTransaction(TransactionRequest) returns (TransactionResponse);
+  rpc RollbackTransaction(TransactionRequest) returns (TransactionResponse);
+}
+
+message ConnectRequest {
+  string host = 1;
+  int32 port = 2;
+  string username = 3;
+  string password = 4;
+  string server_name = 5;  // Informix INFORMIXSERVER, e.g. "informix"
+  string database = 6;     // optional; empty = no database selected
+  string app_name = 7;     // optional; defaults to "informix-odbc" if empty
+}
+
+message ConnectResponse {
+  string connection_id = 1;
+  string server_version = 2;
+}
+
+message DisconnectRequest {
+  string connection_id = 1;
+}
+
+message DisconnectResponse {}
+
+message TransactionRequest {
+  string connection_id = 1;
+}
+
+message TransactionResponse {}
+
+message ExecuteQueryRequest {
+  string connection_id = 1;
+  string sql = 2;
+  repeated Param params = 3;
+}
+
+// Mirrors ifxsqli::ColumnDesc (sqli/statement.h) field-for-field.
+message ColumnDesc {
+  string name = 1;
+  int32 ifx_type = 2;
+  bool not_null = 3;
+  uint32 encoded_length = 4;
+  uint32 extended_id = 5;
+  string extended_owner_name = 6;
+  string extended_type_name = 7;
+}
+
+message ColumnsMeta {
+  repeated ColumnDesc columns = 1;
+}
+
+// The shared logical representation both directions of a value cross the
+// wire in: ExecuteQuery's Row events decode *into* this (server-side, via
+// driver/convert.h's formatCellAsText plus LOB dereferencing - see
+// server_main.cpp), and a Param's `value` field is encoded *from* this
+// (server-side, via driver/bind_encode.h's encodeBindParam) back into the
+// wire format. The point of sharing one message between both directions:
+// a caller doing a read-then-write round trip (BOP's core backup/restore
+// operation) can copy a fetched Cell.value verbatim into the next
+// ExecuteQuery's Param.value with no parsing of this driver's own display
+// conventions (decimal text, date/timestamp formatting, ...) - only Param's
+// separate `parameter_type` field needs supplying (Cell's parallel
+// `sql_type` field is exactly that value, so even that is a copy, not a
+// lookup).
+//
+// Text is the shared representation for every non-LOB scalar type - not a
+// simplification made for wire-protocol convenience, but the same
+// convention this driver's own ODBC fetch surface already uses
+// (formatCellAsText's SQL_C_CHAR path) and the one real Informix unload
+// tools (dbexport) use for exactly this driver's stated purpose (backup/
+// restore). Every MVP scalar type's text form is already lossless in one
+// direction (formatCellAsText - std::to_string for integers, "%.17g"/
+// "%.9g" for FLOAT/SMALLFLOAT, Informix's own exact-decimal-literal
+// convention for DECIMAL, "YYYY-MM-DD"/"YYYY-MM-DD HH:MM:SS[.fraction]" for
+// DATE/DATETIME, "1"/"0" for BOOLEAN); server_main.cpp's write-side
+// materializes the native SQL_C_* buffer encodeBindParam needs by parsing
+// this same text back (trivial fixed-format parsing - splitting digit
+// groups on '-'/':'/'.', std::from_chars for integers/floats - not a
+// reimplementation of any wire-encoding logic, which stays entirely inside
+// the reused encodeBindParam/decode-primitive calls).
+//
+// This does NOT yet cover every type this driver's sqli layer supports:
+// INTERVAL read still populates `text_value` (Informix's own display
+// text - see driver/convert.cpp's formatIntervalYearMonth/DayFraction) but
+// is not bindable back through this message yet - encodeBindParam
+// deliberately doesn't accept INTERVAL as text (see bind_encode.h's top
+// comment for why: the display text is this driver's own output
+// convention, not an externally-defined grammar, so parsing it back would
+// only prove self-consistency). A Param with parameter_type set to an
+// INTERVAL SQL_INTERVAL_* constant is rejected (UNIMPLEMENTED) for now.
+// Smart LOBs (BLOB/CLOB) read their real dereferenced content into
+// `bytes_value` same as simple LOBs (BYTE/TEXT), and bind the same way
+// too - `parameter_type`'s value alone can't tell a smart LOB target
+// apart from a simple one (both are SQL_LONGVARBINARY/SQL_LONGVARCHAR),
+// so ExecuteQuery resolves the ambiguity server-side via the target
+// column's real DESCRIBE-sourced type (paramDescs()), the same mechanism
+// driver/statement.cpp's buildBindParams uses. A smart LOB bind only
+// works when the statement's SQL text starts with a plain
+// "insert into <table> (...)" (the target table name isn't otherwise
+// available - driver/insert_table_name.cpp's scan, reused as-is); any
+// other statement shape targeting a smart LOB column fails with
+// FAILED_PRECONDITION rather than silently mis-encoding the value as a
+// simple LOB.
+message Value {
+  oneof kind {
+    // Every scalar type: SQL_SMALLINT/SQL_INTEGER/SQL_BIGINT (decimal
+    // digits), SQL_REAL/SQL_DOUBLE ("%.17g"/"%.9g"-equivalent, round-trip
+    // exact per IEEE 754), SQL_CHAR/SQL_VARCHAR (as-is), SQL_DECIMAL/
+    // SQL_NUMERIC (exact decimal literal), SQL_BIT ("1"/"0" - also accepts
+    // "t"/"f"/"true"/"false" on write, case-insensitive), SQL_TYPE_DATE
+    // ("YYYY-MM-DD"), SQL_TYPE_TIMESTAMP ("YYYY-MM-DD HH:MM:SS[.fraction]"),
+    // and read-only SQL_INTERVAL_* display text (see this message's top
+    // comment - not bindable back yet).
+    string text_value = 1;
+    // SQL_LONGVARBINARY/SQL_LONGVARCHAR: a simple LOB's (BYTE/TEXT) or
+    // smart LOB's (BLOB/CLOB) real content, already dereferenced on read
+    // (fetchSimpleLob/fetchSmartLob) - never the in-row descriptor/locator
+    // bytes. Write-side, only the simple-LOB case is implemented today
+    // (see this message's top comment).
+    bytes bytes_value = 2;
+  }
+}
+
+// One fetched column value. `sql_type` is a standard ODBC SQL_* constant
+// (SQL_INTEGER, SQL_VARCHAR, SQL_TYPE_DATE, ...) identifying which `value`
+// oneof arm is populated - 0 (unset/SQL_UNKNOWN_TYPE) for a type this
+// driver has no text/value conversion for at all (formatCellAsText's
+// "default" case; genuinely rare - every MVP scalar type plus both LOB
+// families are covered). `value` is unset (not just its oneof case
+// unset - no field populated at all) when `is_null` is true.
+message Cell {
+  bool is_null = 1;
+  int32 sql_type = 2;
+  Value value = 3;
+}
+
+message Row {
+  repeated Cell cells = 1;
+}
+
+// One bind parameter, in placeholder order. `parameter_type` is the same
+// ODBC SQL_* constant space as Cell.sql_type (see Value's doc comment for
+// why these are meant to be interchangeable) - required even when
+// `is_null` is true, since SQ_BIND needs the target type for a NULL bind
+// too (no value to dispatch on otherwise). `value` is ignored when
+// `is_null` is true.
+message Param {
+  bool is_null = 1;
+  int32 parameter_type = 2;
+  Value value = 3;
+}
+
+// Sent once, after the last Row, for a statement with no result set - the
+// SQ_DONE row-count SqliStatement::rowCount() reports for INSERT/UPDATE/
+// DELETE. Absent (zero) for a SELECT-shaped statement, where the row
+// stream itself is the meaningful result.
+message Done {
+  uint32 row_count = 1;
+}
+
+message QueryEvent {
+  oneof event {
+    ColumnsMeta columns = 1;
+    Row row = 2;
+    Done done = 3;
+  }
+}

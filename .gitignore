@@ -16,6 +16,13 @@ jdbc-4.50.10.jar
 *.pdb
 *.ilk
 
+# ifx-agent: CMake-generated C++ protobuf/gRPC code lives under build-wsl/
+# (already ignored above); the Go test client's generated stubs and its
+# built binary are regenerated from agent/ifx_agent.proto - see STATUS.md's
+# integration-mechanism section for the exact protoc/go build commands.
+/agent/testclient/pb/
+/agent/testclient/testclient
+
 # Editors / OS
 .vs/
 .vscode/

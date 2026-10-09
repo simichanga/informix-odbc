@@ -651,11 +651,278 @@ polish don't block that.
    layer) - LOBs were the last scalar-type gap this driver had.
    Blocking: a real Informix database backup/restore tool can't skip
    columns of a type it doesn't support.
-2. **Decide and prototype the BOP integration mechanism** (CGO, subprocess
-   + a small IPC protocol, or something else) - deliberately left
-   undecided when this project started. Nothing else here matters to BOP
-   until there's a concrete way to call into this driver from BOP's own
-   code.
+2. **~~Decide and prototype the BOP integration mechanism~~ - decided and
+   prototyped: subprocess + gRPC/protobuf.** Two explicit, hard constraints
+   ruled out both CGO variants (a custom C ABI shim, or an existing Go
+   ODBC package wrapping unixODBC): BOP must survive a driver crash
+   without losing the whole run (CGO shares one process; a crash there
+   takes BOP down too), and BOP must cross-compile cleanly with no C++
+   toolchain in its own build, since this driver ships as a
+   separately-built, separately-distributed system dependency (pulled
+   from a release tab) rather than vendored source BOP compiles itself
+   (CGO would require linking this driver's C++ object code, or at least
+   a C++ runtime, directly into BOP's build). A subprocess boundary
+   satisfies both: a crash in `ifx-agent` is just a dead child process
+   BOP can detect and restart, and BOP's own build stays pure Go. gRPC +
+   protobuf was chosen over a hand-rolled framing (raw JSON-lines,
+   length-prefixed protobuf without gRPC, ...) for streaming support
+   (row-by-row results without buffering a whole result set),
+   codegen-driven client/server stubs on both the Go and C++ sides
+   (avoiding a hand-written wire codec a third mechanism), and mature,
+   well-understood semantics for cancellation/deadlines/backpressure that
+   BOP will eventually need for long-running backup/restore queries.
+
+   **New component: `agent/`** - `ifx-agent`, a gRPC server binary
+   (`agent/server_main.cpp`) wrapping `sqli::SqliConnection`/
+   `SqliStatement` directly, *not* the ODBC layer (`driver/`) - going
+   through ODBC would add a redundant encode/decode step for no benefit,
+   since `ifx-agent` is a new client of the same sqli layer the ODBC
+   driver already sits on, not a client of the ODBC driver itself.
+   `agent/ifx_agent.proto` defines the wire contract: `Connect` (opens
+   one `SqliConnection`, returns an opaque `connection_id` - an agent
+   process can hold more than one live connection, though BOP's expected
+   usage is one per subprocess), `Disconnect`, and `ExecuteQuery` (no
+   bind parameters yet - prepares and executes SQL text, then streams
+   back a `ColumnsMeta` event, one `Row` event per fetched row with raw
+   undecoded per-column byte buffers matching `SqliStatement::fetchRow`'s
+   own shape, and a final `Done` event carrying the row count). This is
+   deliberately the smallest slice that proves the mechanism end to end,
+   not the full surface BOP eventually needs - bind parameters,
+   transactions, and smart-LOB bind/fetch over the wire are all still
+   TODO, not yet exposed by this protocol.
+
+   Gated behind a new `IFX_BUILD_AGENT` CMake option (default `OFF`, same
+   pattern as `IFX_ENABLE_INTEGRATION_TESTS`) since it needs a system
+   grpc/protobuf C++ dev toolchain (Ubuntu: `libgrpc++-dev`,
+   `libprotobuf-dev`, `protobuf-compiler`, `protobuf-compiler-grpc`) most
+   driver-only builds don't have and don't need; `agent/CMakeLists.txt`
+   uses CMake's bundled `FindProtobuf` module plus pkg-config's
+   `IMPORTED_TARGET` support for `grpc++`, since Ubuntu's packages ship
+   pkg-config (`.pc`) files but no CMake config-package files (confirmed
+   via `dpkg -L libprotobuf-dev`/`dpkg -L libgrpc++-dev`).
+
+   Generate the Go stubs `agent/testclient/pb/` needs (gitignored, not
+   committed) with: `mkdir -p agent/testclient/pb && protoc
+   --go_out=agent/testclient/pb --go_opt=paths=source_relative
+   --go-grpc_out=agent/testclient/pb --go-grpc_opt=paths=source_relative
+   -I agent agent/ifx_agent.proto` (protoc doesn't create the output
+   directory itself - confirmed live it fails outright on a fresh
+   checkout without the `mkdir -p`; needs `protoc-gen-go`/
+   `protoc-gen-go-grpc` on `PATH` too, installed via `go install
+   google.golang.org/protobuf/cmd/protoc-gen-go@latest` and `go install
+   google.golang.org/grpc/cmd/protoc-gen-go-grpc@latest`).
+
+   **Confirmed live, end to end**: a minimal Go program
+   (`agent/testclient/main.go`, standing in for BOP's own eventual
+   client) spawns `ifx-agent` as a subprocess bound to an ephemeral port
+   (`ifx-agent` prints `LISTENING <port>` as its first stdout line,
+   flushed immediately, so a spawning parent can discover the port with
+   no separate readiness side-channel), dials it over gRPC, calls
+   `Connect` against the project's Docker dev container, runs a `SELECT`
+   via `ExecuteQuery`, and receives the column-metadata event followed by
+   every row event and a final `Done` event - then separately, a
+   `CREATE TABLE`/`INSERT`/`DROP TABLE` sequence to exercise the
+   non-`SELECT` path, confirming `Done.row_count` is real (1, matching
+   the single row inserted) there while a `SELECT`'s `Done.row_count` is
+   0 (its row stream is the meaningful result, not this field - see the
+   next paragraph, a real bug this specific test caught). `Disconnect`
+   closes cleanly in every case. Proves the full mechanism - process
+   lifecycle, gRPC transport, sqli-layer wiring, and real queries against
+   a live Informix server - not just that the code compiles.
+
+   **A real bug caught and fixed during this verification**:
+   `ExecuteQuery`'s first version unconditionally sent
+   `stmt->rowCount()` in the `Done` event, which for a `SELECT` is (per
+   `SqliStatement::rowCount()`'s own doc comment) the cursor-open
+   acknowledgement, not a real row count - contradicting
+   `ifx_agent.proto`'s own comment that `Done` should be absent/zero for
+   a `SELECT`. The first live test (a 5-row `SELECT`) happened to log
+   `row_count=5`, which looked correct but wasn't guaranteed and would
+   have been actively misleading to a caller. Fixed by gating both the
+   row-fetch loop and a real `Done.row_count` on
+   `stmt->hasResultSet()`, confirmed against the `CREATE`/`INSERT`/`DROP`
+   sequence above (the case that actually exercises a meaningful
+   `row_count`, not exercised by the original single-`SELECT` test).
+
+   **Bind parameters and backup-faithful row reads are now done for scalar
+   types and simple LOBs, confirmed live end to end.** `ExecuteQuery` now
+   accepts `params` and streams back typed `Cell`s instead of raw wire
+   bytes - see `ifx_agent.proto`'s `Value` message for the key design
+   decision: a *shared* text-based logical representation for both
+   directions (read decodes into it via `driver/convert.h`'s
+   `formatCellAsText`, write encodes from it via `driver/bind_encode.h`'s
+   `encodeBindParam` - both reused directly, not re-derived, since
+   `agent/CMakeLists.txt` compiles `bind_encode.cpp`/`convert.cpp` as
+   extra standalone sources rather than linking the ODBC DLL), so a value
+   fetched from one `ExecuteQuery` can be copied verbatim (`sql_type` ->
+   `parameter_type`, `value` unchanged) into the next `ExecuteQuery`'s
+   `Param` with no caller-side parsing of this driver's display
+   conventions - the actual operation BOP's backup/restore performs.
+   Covers `SQL_SMALLINT`/`SQL_INTEGER`/`SQL_BIGINT`/`SQL_REAL`/
+   `SQL_DOUBLE`/`SQL_CHAR`/`SQL_VARCHAR`/`SQL_DECIMAL`/`SQL_NUMERIC`/
+   `SQL_BIT`/`SQL_TYPE_DATE`/`SQL_TYPE_TIMESTAMP` (bind) plus simple LOBs
+   (`SQL_LONGVARBINARY`/`SQL_LONGVARCHAR`, i.e. BYTE/TEXT, both bind and
+   read-dereference via `fetchSimpleLob`) and smart LOB *read* only
+   (BLOB/CLOB, dereferenced via `fetchSmartLob` the same way).
+
+   Confirmed live (`agent/testclient/main.go`'s `-params-demo` mode, three
+   checks): (1) a `CREATE TABLE`/`INSERT`-with-11-bound-params (SMALLINT,
+   INTEGER, BIGINT past the int32 range, DOUBLE, REAL, VARCHAR, an exact
+   DECIMAL literal, DATE, a whole-second TIMESTAMP, BOOLEAN, and a NULL)/
+   `SELECT`-back sequence where every value matches what was authored -
+   DOUBLE/REAL deliberately use binary-exact values (2.5/3.5, not e.g.
+   3.14) since text-equality checking a float round trip needs a value
+   where "`%.17g` reproduces the same bit pattern" and "reproduces the
+   same text" coincide; (2) critically, a *second* insert built by echoing
+   the first `SELECT`'s fetched `Cell`s verbatim into new `Param`s (no
+   re-authoring) - the real round trip BOP needs, not just "hand-written
+   text matches on read"; (3) a simple-LOB (BYTE) 5000-byte bind+read, and
+   a simple-LOB (TEXT) bind+read plus its own verbatim `Cell`->`Param`
+   echo.
+
+   **Two real bugs, both caught only by check (2)/(3) above, not by (1)
+   alone - the same "a passing test can still hide a broken claim" pattern
+   as the `Done`/row_count bug above:**
+   - `encodeParam`'s LOB dispatch originally accepted `bytes_value` only
+     for `SQL_LONGVARBINARY`, but `fillCell` reads *both* LOB families
+     (BYTE and TEXT) into `bytes_value` - so a TEXT column's fetched
+     `Cell`, echoed verbatim, was rejected outright
+     (`SQL_LONGVARCHAR expects text_value, got bytes_value`) even though
+     the proto's own comment already documented `bytes_value` as correct
+     for both. A `-params-demo` run covering only BYTE never exercised
+     this (BYTE's read/write pairing was never broken). Fixed by routing
+     both `SQL_LONGVARBINARY` and `SQL_LONGVARCHAR` through the same
+     `bytes_value` path (`SQL_C_BINARY` vs. `SQL_C_CHAR` only changes
+     which `encodeBindParam` branch fires, not how the bytes are read -
+     `charBindValue` never NUL-scans, so opaque TEXT content is safe
+     either way).
+   - `fillCell`'s generic scalar path only set `Cell.sql_type` in the
+     non-NULL branch - a NULL scalar column's `Cell` came back with
+     `sql_type` at its zero default, so echoing it verbatim failed with
+     `unsupported parameter_type 0 for NULL bind` (the LOB branches above
+     it already set `sql_type` before their own NULL checks; only this
+     path had the order backwards). Fixed by computing `sql_type`
+     unconditionally before the NULL check.
+
+   **Not yet done**, still explicit follow-on scope: INTERVAL bind
+   (`encodeBindParam` deliberately doesn't accept INTERVAL as text - see
+   `bind_encode.h`'s own reasoning - so this needs a structured
+   representation, not `Value`'s current text/bytes shape); fractional-
+   second `TIMESTAMP` bind (only whole-second `YEAR TO SECOND` is
+   confirmed live through this RPC - `bind_encode.cpp`'s
+   `SQL_TYPE_TIMESTAMP` branch hardcodes `YEAR TO FRACTION(5)` when a
+   fraction is present, and that specific path is independently confirmed
+   live elsewhere, through the ODBC surface - see item 3 above - just not
+   yet through `ifx-agent` directly); TLS/auth on the gRPC channel itself
+   (currently `grpc::InsecureServerCredentials()` - fine for a local
+   subprocess-over-loopback channel, not for anything else); and a
+   graceful-shutdown RPC (`ifx-agent` currently has no `Shutdown` method;
+   a spawning parent has to kill the process directly, which is fine for
+   a subprocess but doesn't let in-flight queries finish cleanly).
+
+   **Smart LOB (BLOB/CLOB) bind is now done, confirmed live** - the
+   `UNIMPLEMENTED` guard from the previous pass is now a real
+   implementation, a faithful port of `driver/statement.cpp`'s
+   `buildBindParams`/`buildSmartLobBindParam` (same `paramDescs()`-based
+   simple-vs-smart disambiguation, same `kUdt`/`kBoolean` wire-identity
+   split between a real value and a NULL bind, same big-endian
+   length-prefixed locator framing) into `agent/server_main.cpp`'s
+   `encodeParam`, calling `SqliConnection::createSmartLob` directly and
+   recovering the target table name via `driver/insert_table_name.cpp`
+   (reused as-is, now also compiled into `ifx-agent` - see
+   `agent/CMakeLists.txt`). Confirmed live: a 70000-byte BLOB (exercising
+   `createSmartLob`'s multi-chunk `LO_WRITE` framing, not just a value
+   that happens to fit in one chunk), a CLOB, a NULL smart LOB bind in the
+   same statement shape a real restore batch mixing LOB and non-LOB rows
+   would use, a verbatim `Cell`->`Param` echo (BLOB+CLOB) matching the
+   same standard every other type in this RPC is held to, and - the
+   statement-shape guard actually firing, not just existing in code - an
+   `UPDATE` targeting a smart LOB column correctly rejected with
+   `FAILED_PRECONDITION` rather than silently mis-encoded as a simple LOB
+   (table-name recovery only supports a leading `insert into <table>`).
+
+   **Transactions and smart LOB bind, tested together, not just
+   separately** - built and proven in separate passes, this specifically
+   checks the composition a real DR restore batch actually is (a
+   transactional batch containing LOB columns), since neither pass alone
+   proves it: `createSmartLob` runs its own fastpath
+   `ifx_lo_create`/`LO_WRITE` sequence *during bind*, before the enclosing
+   `INSERT` even executes, so it was genuinely unknown whether a later
+   `Rollback` actually undoes that or leaves an orphaned smart LOB behind.
+   Confirmed live (same second-connection-visibility methodology as the
+   scalar transaction check above): `Begin` + a smart LOB `INSERT` +
+   `Rollback` leaves the row invisible from a second connection; `Begin` +
+   a smart LOB `INSERT` + `Commit` makes it visible, content byte-exact.
+
+   **Explicit transaction control is now done, confirmed live.**
+   `BeginTransaction`/`CommitTransaction`/`RollbackTransaction` RPCs
+   (`ifx_agent.proto`) wrap `SqliConnection::beginTransaction`/
+   `commitTransaction`/`rollbackTransaction` (SQ_BEGIN/SQ_CMMTWORK/
+   SQ_RBWORK) directly - a thin pass-through, same connection-lookup+lock
+   pattern `ExecuteQuery` uses. Without an explicit `BeginTransaction`,
+   each `ExecuteQuery` still commits on its own (this driver's default
+   per-statement autocommit); these RPCs exist so a caller (BOP restoring
+   a batch of rows) can wrap several `ExecuteQuery` calls into one atomic
+   unit instead.
+
+   Confirmed live (`agent/testclient/main.go`'s `runTxnDemo`, part of
+   `-params-demo`) with a check that specifically rules out a
+   read-your-own-writes false positive and a single-statement false
+   positive: a **second, independent connection** (visibility can't be
+   checked meaningfully from the same connection that ran the
+   transaction - it would see its own uncommitted writes regardless of
+   whether the transaction mechanism works at all) queries after each
+   case, and each transaction runs **two** `INSERT`s, not one - a
+   single-statement transaction couldn't distinguish "the transaction
+   boundary actually works" from "each `ExecuteQuery`'s own
+   `prepare`->`execute`->`close`->`release` teardown happens to leave the
+   transaction alone by accident," which is exactly the kind of
+   statement-lifecycle-vs-transaction-boundary interaction a real
+   multi-statement BOP restore batch would exercise. Both cases pass:
+   `Begin` + two `INSERT`s + `Rollback` leaves both rows invisible to the
+   second connection; `Begin` + two `INSERT`s + `Commit` makes both
+   visible.
+
+   **Not independently tested through this RPC surface** (documented so
+   the claim doesn't silently widen): misuse ordering -
+   `CommitTransaction`/`RollbackTransaction` with no transaction open, or
+   `BeginTransaction` with one already open - is whatever
+   `sqli::SqliConnection`'s own methods do, not specially guarded or
+   tested here (the proto's own comment already says this). A
+   transaction is connection state spanning multiple RPCs, and the
+   per-RPC `ConnectionEntry` mutex is only held for one RPC's duration,
+   not the whole transaction - concurrent calls on the *same*
+   `connection_id` while a transaction is open will interleave into it
+   (each individual RPC is still memory-safe, per the use-after-free fix
+   below, just not transaction-isolated from a sibling call on the same
+   connection). Fine for BOP's one-caller-per-connection usage model; not
+   safe beyond it.
+
+   **A latent use-after-free race, found and fixed**: `ConnectionRegistry::
+   find` originally handed back a bare `SqliConnection*` that the calling
+   RPC handler then drove with no lock held past the lookup itself; gRPC
+   dispatches handlers concurrently by default, so a `Disconnect` racing
+   an in-flight `ExecuteQuery` on the same `connection_id` could destroy
+   the connection out from under it - `sqli::SqliConnection`/
+   `SqliStatement` were never designed for concurrent access (this
+   driver's existing single-threaded, no-locking gap, see item 12 below),
+   and `ifx-agent` was exposing that gap over a server that *can* receive
+   concurrent calls where the ODBC driver couldn't. Fixed by making
+   `ConnectionRegistry` hand back a `shared_ptr<ConnectionEntry>` (each
+   entry bundling the connection with its own `std::mutex`) instead of a
+   raw pointer: a handler locks that mutex for its whole RPC, not just
+   the lookup, and holding the `shared_ptr` keeps the entry (and its
+   mutex) alive even if `Disconnect` concurrently erases it from the
+   registry's map - a racing `ExecuteQuery` now gets a real transport
+   error from the already-disconnected connection instead of touching
+   freed memory. Confirmed the fix doesn't regress the existing
+   single-caller path (same `SELECT` and `CREATE`/`INSERT`/`DROP` checks
+   as above, both still correct); no dedicated concurrent-race
+   reproduction test was written; the fix eliminates the *undefined
+   behavior* (the memory-safety failure mode), not the race itself - two
+   RPCs on the same `connection_id` still serialize rather than run in
+   parallel, which is correct given `sqli::SqliConnection` still isn't
+   safe for concurrent use.
 3. SSL and PAM auth - a backup tool touching production data over
    plaintext auth is a hard sell for real deployment.
 4. Windows driver registration (registry helper plus install doc) so the

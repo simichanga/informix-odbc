@@ -20,11 +20,16 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
 endif()
 
 option(IFXODBC_BUILD_TESTS "Build unit/integration tests" ON)
+option(IFX_BUILD_AGENT "Build the ifx-agent gRPC server (requires system grpc/protobuf dev packages)" OFF)
 
 add_subdirectory(sqli)
 add_subdirectory(driver)
 add_subdirectory(tools/ifx_probe)
 add_subdirectory(tools/odbc_dm_probe)
+
+if(IFX_BUILD_AGENT)
+  add_subdirectory(agent)
+endif()
 
 if(IFXODBC_BUILD_TESTS)
   enable_testing()
