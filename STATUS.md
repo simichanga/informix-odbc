@@ -804,6 +804,23 @@ polish don't block that.
      path had the order backwards). Fixed by computing `sql_type`
      unconditionally before the NULL check.
 
+   **Graceful shutdown is now done, confirmed live.** `Shutdown`
+   (`ifx_agent.proto`) sets a one-shot flag and runs
+   `grpc::Server::Shutdown()` on a detached thread so the RPC itself can
+   return immediately rather than deadlocking waiting on its own
+   completion; `grpc::Server::Shutdown()`'s own semantics (stop accepting
+   new RPCs, drain in-flight ones, then return) are what make this
+   graceful, not anything bespoke here. A second concurrent `Shutdown`
+   call gets `FAILED_PRECONDITION` rather than silently no-op'ing, same
+   convention as `Disconnect`. Confirmed live
+   (`agent/testclient/main.go`'s `-shutdown-demo`): an in-flight
+   `ExecuteQuery` already streaming rows when `Shutdown` is called racing
+   it concurrently drains to a clean `EOF` (274 `systables` rows, not cut
+   off mid-stream), and the agent process then exits on its own within
+   seconds with no kill from the spawning parent needed - the two things
+   that actually matter for BOP's "subprocess crash is just a dead child,
+   but a *graceful* exit shouldn't look like a crash" rationale.
+
    **Not yet done**, still explicit follow-on scope: INTERVAL bind
    (`encodeBindParam` deliberately doesn't accept INTERVAL as text - see
    `bind_encode.h`'s own reasoning - so this needs a structured
@@ -813,12 +830,9 @@ polish don't block that.
    `SQL_TYPE_TIMESTAMP` branch hardcodes `YEAR TO FRACTION(5)` when a
    fraction is present, and that specific path is independently confirmed
    live elsewhere, through the ODBC surface - see item 3 above - just not
-   yet through `ifx-agent` directly); TLS/auth on the gRPC channel itself
-   (currently `grpc::InsecureServerCredentials()` - fine for a local
-   subprocess-over-loopback channel, not for anything else); and a
-   graceful-shutdown RPC (`ifx-agent` currently has no `Shutdown` method;
-   a spawning parent has to kill the process directly, which is fine for
-   a subprocess but doesn't let in-flight queries finish cleanly).
+   yet through `ifx-agent` directly); and TLS/auth on the gRPC channel
+   itself (currently `grpc::InsecureServerCredentials()` - fine for a
+   local subprocess-over-loopback channel, not for anything else).
 
    **Smart LOB (BLOB/CLOB) bind is now done, confirmed live** - the
    `UNIMPLEMENTED` guard from the previous pass is now a real

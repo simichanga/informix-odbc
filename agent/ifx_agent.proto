@@ -14,10 +14,9 @@
 // revision added bind parameters and backup-faithful row reads (see
 // Value's doc comment for the key design decision - a *shared* logical
 // representation for both directions, not raw wire bytes). This revision
-// adds explicit transaction control. Still deferred: INTERVAL bind,
-// smart-LOB/BLOB-CLOB bind, TLS/auth on the gRPC channel, graceful
-// shutdown - see STATUS.md's integration-mechanism section for the current
-// state of each.
+// adds explicit transaction control and graceful shutdown. Still deferred:
+// INTERVAL bind, TLS/auth on the gRPC channel - see STATUS.md's
+// integration-mechanism section for the current state of each.
 syntax = "proto3";
 
 package ifxagent;
@@ -63,6 +62,22 @@ service IfxAgent {
   rpc BeginTransaction(TransactionRequest) returns (TransactionResponse);
   rpc CommitTransaction(TransactionRequest) returns (TransactionResponse);
   rpc RollbackTransaction(TransactionRequest) returns (TransactionResponse);
+
+  // Asks ifx-agent to stop accepting new RPCs and exit once every
+  // currently in-flight RPC (including this one) finishes - gRPC's own
+  // grpc::Server::Shutdown() semantics, triggered from a detached thread
+  // so this call can return immediately rather than blocking on its own
+  // completion. This is the clean alternative to a spawning parent (BOP)
+  // killing the process outright: an in-flight ExecuteQuery (e.g. mid
+  // transaction, mid multi-chunk smart LOB write) gets to finish rather
+  // than being cut off mid-write. Does NOT roll back or commit any open
+  // transaction on the caller's behalf - that's still the caller's job
+  // (RollbackTransaction/CommitTransaction) before calling Shutdown, same
+  // as it would be before a normal Disconnect. A second Shutdown call
+  // while one is already in progress returns FAILED_PRECONDITION rather
+  // than silently no-op'ing, matching Disconnect's "double call is an
+  // error" convention above.
+  rpc Shutdown(ShutdownRequest) returns (ShutdownResponse);
 }
 
 message ConnectRequest {
@@ -91,6 +106,10 @@ message TransactionRequest {
 }
 
 message TransactionResponse {}
+
+message ShutdownRequest {}
+
+message ShutdownResponse {}
 
 message ExecuteQueryRequest {
   string connection_id = 1;

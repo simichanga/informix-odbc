@@ -23,6 +23,7 @@
 #include <mutex>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <unordered_map>
 
 #include <grpcpp/grpcpp.h>
@@ -603,8 +604,30 @@ public:
         return grpc::Status::OK;
     }
 
+    // `server_` is set once from main(), after BuildAndStart() (the Server
+    // doesn't exist yet when this service object is constructed and
+    // registered with the builder).
+    void setServer(grpc::Server* server) { server_ = server; }
+
+    grpc::Status Shutdown(grpc::ServerContext*, const ifxagent::ShutdownRequest*,
+                          ifxagent::ShutdownResponse*) override {
+        if (shutdownRequested_.exchange(true)) {
+            return grpc::Status(grpc::StatusCode::FAILED_PRECONDITION, "shutdown already in progress");
+        }
+        // grpc::Server::Shutdown() blocks until every in-flight RPC
+        // (including this one) completes, so calling it synchronously
+        // here would deadlock this handler waiting on itself. Running it
+        // on a detached thread lets this RPC return OK immediately while
+        // the server still drains in-flight work (and rejects new RPCs)
+        // before main()'s server->Wait() returns and the process exits.
+        std::thread([this] { server_->Shutdown(); }).detach();
+        return grpc::Status::OK;
+    }
+
 private:
     ConnectionRegistry registry_;
+    grpc::Server* server_ = nullptr;
+    std::atomic<bool> shutdownRequested_{false};
 };
 
 } // namespace
@@ -624,6 +647,7 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "ifx-agent: failed to start on %s\n", address.c_str());
         return 1;
     }
+    service.setServer(server.get());
 
     // Print "LISTENING <port>" on stdout, then flush immediately - how a
     // subprocess-spawning parent (BOP, or this repo's own Go test client)

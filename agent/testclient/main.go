@@ -54,6 +54,9 @@ func main() {
 	sqlText := flag.String("sql", "select tabid, tabname from systables where tabid <= 5", "query to run")
 	paramsDemo := flag.Bool("params-demo", false,
 		"run a CREATE/INSERT-with-bound-params/SELECT-back/DROP fidelity check instead of -sql")
+	shutdownDemo := flag.Bool("shutdown-demo", false,
+		"exercise the Shutdown RPC: race it against an in-flight ExecuteQuery and confirm the "+
+			"agent process exits on its own rather than needing to be killed")
 	flag.Parse()
 
 	if *agentPath == "" {
@@ -69,7 +72,16 @@ func main() {
 	if err := cmd.Start(); err != nil {
 		log.Fatalf("start ifx-agent: %v", err)
 	}
+	// waited tracks whether something already consumed the process's exit
+	// (runShutdownDemo does, via cmd.Wait() itself, to confirm the process
+	// exits on its own) - calling cmd.Wait() a second time is an error, so
+	// this deferred cleanup only does the kill-and-wait dance when nothing
+	// else already reaped the process.
+	waited := false
 	defer func() {
+		if waited {
+			return
+		}
 		_ = cmd.Process.Kill()
 		_ = cmd.Wait()
 	}()
@@ -116,6 +128,13 @@ func main() {
 		if err := runTxnDemo(ctx, client, connID, connectReq); err != nil {
 			log.Fatalf("txn-demo FAILED: %v", err)
 		}
+	} else if *shutdownDemo {
+		if err := runShutdownDemo(ctx, client, connID, cmd); err != nil {
+			log.Fatalf("shutdown-demo FAILED: %v", err)
+		}
+		waited = true
+		log.Println("shutdown-demo PASSED: in-flight query drained, agent exited on its own")
+		return
 	} else {
 		columns, rows, doneRowCount, err := executeQuery(ctx, client, connID, *sqlText, nil)
 		if err != nil {
@@ -720,6 +739,76 @@ func runTxnDemo(ctx context.Context, client pb.IfxAgentClient, connID string, co
 	log.Println("txn-demo: a transactional smart LOB insert was correctly invisible after rollback and visible " +
 		"(byte-exact) after commit, checked from a second independent connection")
 	return nil
+}
+
+// runShutdownDemo proves two things about the Shutdown RPC that a trivial
+// "call it and check the process exits" test wouldn't: (1) an in-flight
+// ExecuteQuery racing a concurrent Shutdown call is drained to completion,
+// not cut off mid-stream (the whole point of a graceful shutdown RPC over
+// a spawning parent just killing the process), and (2) the agent process
+// actually exits on its own afterward, so a real caller (BOP) never needs
+// to fall back to a kill.
+func runShutdownDemo(ctx context.Context, client pb.IfxAgentClient, connID string, cmd *exec.Cmd) error {
+	stream, err := client.ExecuteQuery(ctx, &pb.ExecuteQueryRequest{
+		ConnectionId: connID,
+		Sql:          "select tabid, tabname from systables",
+	})
+	if err != nil {
+		return fmt.Errorf("start in-flight ExecuteQuery: %w", err)
+	}
+	// Receive the first event (column metadata) so Shutdown is raced
+	// against a query that has genuinely started, not one still sitting
+	// in a client-side send buffer.
+	if _, err := stream.Recv(); err != nil {
+		return fmt.Errorf("receive columns before racing Shutdown: %w", err)
+	}
+
+	shutdownErrCh := make(chan error, 1)
+	go func() {
+		_, err := client.Shutdown(ctx, &pb.ShutdownRequest{})
+		shutdownErrCh <- err
+	}()
+
+	rowCount := 0
+	for {
+		_, err := stream.Recv()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("in-flight ExecuteQuery was cut short by a concurrent Shutdown "+
+				"(expected it to drain cleanly): %w", err)
+		}
+		rowCount++
+	}
+	if rowCount == 0 {
+		return fmt.Errorf("in-flight query produced no rows - too weak a race to prove anything")
+	}
+	log.Printf("shutdown-demo: in-flight ExecuteQuery drained %d row(s) to a clean EOF despite a concurrent Shutdown", rowCount)
+
+	if err := <-shutdownErrCh; err != nil {
+		return fmt.Errorf("Shutdown RPC: %w", err)
+	}
+
+	// grpc::Server::Shutdown() has already returned inside the agent
+	// process by the time our RPC completed, so main()'s server->Wait()
+	// should unblock and the process should exit on its own - no kill
+	// needed. Give it a few seconds, not cmd.Wait() with no bound, so a
+	// regression (Shutdown wired up but main() never actually exits)
+	// fails this check instead of hanging the test client forever.
+	exitErrCh := make(chan error, 1)
+	go func() { exitErrCh <- cmd.Wait() }()
+	select {
+	case err := <-exitErrCh:
+		if err != nil {
+			return fmt.Errorf("ifx-agent exited with an error after Shutdown: %w", err)
+		}
+		log.Println("shutdown-demo: ifx-agent process exited on its own after Shutdown, no kill needed")
+		return nil
+	case <-time.After(5 * time.Second):
+		_ = cmd.Process.Kill()
+		return fmt.Errorf("ifx-agent did not exit within 5s of a successful Shutdown RPC")
+	}
 }
 
 // readListeningPort reads ifx-agent's required first stdout line,
