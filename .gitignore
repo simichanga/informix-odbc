@@ -26,6 +26,10 @@ jdbc-4.50.10.jar
 # Stray Claude Code terminal transcripts dropped at repo root
 *-this-session-is-being-continued-from-a-previous-c.txt
 
+# Generated API docs - built by .github/workflows/docs.yml and deployed
+# to GitHub Pages, not committed. Run "doxygen Doxyfile" to build locally.
+/docs/doxygen/
+
 # Editors / OS
 .vs/
 .vscode/

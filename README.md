@@ -7,6 +7,16 @@ JDBC), so this implements Informix's proprietary "SQLI" wire protocol directly.
 See `docs/protocol-notes.md` for wire-format research notes (written from
 scratch, not derived from any vendor source code).
 
+## Docs
+
+Browsable, searchable API docs (classes, files, call graphs, source
+browser): https://simichanga.github.io/informix-odbc/
+
+Rebuilt automatically on every push to master by
+`.github/workflows/docs.yml`. To build the same docs locally, run
+`doxygen Doxyfile` from the repo root (needs Doxygen and, for the call
+graphs, Graphviz) and open `docs/doxygen/html/index.html`.
+
 ## Status
 
 **Working prototype, not yet production-grade.** Connect, prepare, execute,
