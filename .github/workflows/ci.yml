@@ -97,6 +97,19 @@ jobs:
             sleep 5
           done
           docker exec ifx bash -lc 'echo "select count(*) from systables;" | dbaccess ifxodbc_test -'
+          # The LOB tests use sbspace1 explicitly and the server default (sbspace)
+          # implicitly. Give the image a minute to create its own, then add any
+          # that are missing.
+          for i in $(seq 1 12); do
+            docker exec ifx bash -lc 'onstat -d' | grep -qw sbspace1 && break
+            sleep 5
+          done
+          for sp in sbspace1 sbspace; do
+            docker exec ifx bash -lc "onstat -d | grep -qw $sp || {
+              f=/opt/ibm/data/spaces/$sp.000; touch \$f && chmod 660 \$f &&
+              onspaces -c -S $sp -p \$f -o 0 -s 100000; }"
+          done
+          docker exec ifx bash -lc 'onstat -d' | grep -E 'sbspace'
       - run: cmake --preset integration -DIFXODBC_WARNINGS_AS_ERRORS=ON
       - run: cmake --build --preset integration
       - run: ctest --preset integration
