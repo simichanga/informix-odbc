@@ -344,6 +344,10 @@ std::optional<std::vector<ifxsqli::BindParam>> buildBindParams(OdbcStatement* s)
         }
         const auto& binding = it->second;
         bool isNull = binding.strLenOrIndPtr && *binding.strLenOrIndPtr == SQL_NULL_DATA;
+        if (!isNull && !binding.parameterValuePtr) {
+            postDriverError(s->diag, "HY009", "parameter #" + std::to_string(i) + " has no value buffer");
+            return std::nullopt;
+        }
 
         // Without a parameter description this falls back to a BYTE/TEXT bind,
         // which the server rejects for a smart-LOB column rather than accepting.
@@ -647,10 +651,11 @@ IFXODBC_EXPORT SQLRETURN SQL_API SQLBindParameter(SQLHSTMT StatementHandle, SQLU
     if (!s) return SQL_INVALID_HANDLE;
     s->diag.clear();
 
-    if (!ParameterValuePtr) {
-        s->paramBindings.erase(ParameterNumber);
-        return SQL_SUCCESS;
+    if (ParameterNumber == 0) {
+        postDriverError(s->diag, "07009", "parameter numbers start at 1");
+        return SQL_ERROR;
     }
+    // A null value pointer is legal: the indicator may say SQL_NULL_DATA.
     s->paramBindings[ParameterNumber] =
         ParamBinding{ValueType, ParameterType, ParameterValuePtr, 0, StrLen_or_IndPtr, ColumnSize, DecimalDigits};
     return SQL_SUCCESS;
