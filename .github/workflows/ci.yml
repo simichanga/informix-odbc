@@ -88,12 +88,15 @@ jobs:
       - name: Start Informix
         run: |
           docker run -d --name ifx --privileged -p 9088:9088 -e LICENSE=accept "$INFORMIX_IMAGE"
-          for i in $(seq 1 90); do
-            if docker exec ifx bash -lc 'onstat -' 2>/dev/null | grep -q 'On-Line'; then break; fi
+          # "On-Line" comes before the system databases exist, so wait until
+          # the test database can actually be created.
+          for i in $(seq 1 120); do
+            if docker exec ifx bash -lc 'echo "create database ifxodbc_test with buffered log;" | dbaccess sysmaster -' 2>/dev/null; then
+              break
+            fi
             sleep 5
           done
-          docker exec ifx bash -lc 'onstat -'
-          docker exec ifx bash -lc 'echo "create database ifxodbc_test with buffered log;" | dbaccess sysmaster -'
+          docker exec ifx bash -lc 'echo "select count(*) from systables;" | dbaccess ifxodbc_test -'
       - run: cmake --preset integration -DIFXODBC_WARNINGS_AS_ERRORS=ON
       - run: cmake --build --preset integration
       - run: ctest --preset integration
