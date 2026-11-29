@@ -16,8 +16,9 @@ runs:
         sudo bash /tmp/llvm.sh ${{ inputs.llvm-version }}
         sudo apt-get install -y ninja-build unixodbc unixodbc-dev odbcinst libssl-dev g++-15 \
           clang-format-${{ inputs.llvm-version }} clang-tidy-${{ inputs.llvm-version }}
-        sudo update-alternatives --install /usr/bin/clang++ clang++ /usr/bin/clang++-${{ inputs.llvm-version }} 100
-        sudo update-alternatives --install /usr/bin/clang clang /usr/bin/clang-${{ inputs.llvm-version }} 100
+        sudo ln -sf /usr/bin/clang++-${{ inputs.llvm-version }} /usr/bin/clang++
+        sudo ln -sf /usr/bin/clang-${{ inputs.llvm-version }} /usr/bin/clang
+        clang++ --version | head -1
         # The C++26 library features used here need libstdc++ 15.
         echo "CXXFLAGS=--gcc-install-dir=/usr/lib/gcc/x86_64-linux-gnu/15" >> "$GITHUB_ENV"
         echo "LDFLAGS=--gcc-install-dir=/usr/lib/gcc/x86_64-linux-gnu/15" >> "$GITHUB_ENV"
