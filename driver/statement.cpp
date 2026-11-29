@@ -206,6 +206,31 @@ SQLRETURN writeSmartLobColumnValue(OdbcStatement* s, const ifxsqli::ColumnDesc& 
     return writeLobBytesFromState(s->diag, st, effectiveType, targetValuePtr, bufferLength, strLenOrIndPtr);
 }
 
+const char* typeNameFor(const ifxsqli::ColumnDesc& col) {
+    using namespace ifxsqli::ifxtype;
+    if (isSmartLobColumn(col)) return col.extendedTypeName == "clob" ? "clob" : "blob";
+    switch (col.ifxType) {
+        case kChar: return "char";
+        case kSmallInt: return "smallint";
+        case kInteger: return "integer";
+        case kFloat: return "float";
+        case kSmallFloat: return "smallfloat";
+        case kDecimal: return "decimal";
+        case kSerial: return "serial";
+        case kDate: return "date";
+        case kDatetime: return "datetime";
+        case kByte: return "byte";
+        case kText: return "text";
+        case kVarchar: return "varchar";
+        case kInterval: return "interval";
+        case kNVarchar: return "nvarchar";
+        case kBoolean: return "boolean";
+        case kBigInt: return "bigint";
+        case kBigSerial: return "bigserial";
+        default: return col.extendedTypeName.empty() ? "unknown" : col.extendedTypeName.c_str();
+    }
+}
+
 // Writes one cell to an application buffer as the requested C type and posts
 // the matching diagnostic. `lobState` only matters for LOB columns.
 SQLRETURN writeColumnValue(OdbcStatement* s, const ifxsqli::ColumnDesc& col, std::span<const std::byte> raw,
@@ -244,7 +269,9 @@ SQLRETURN writeColumnValue(OdbcStatement* s, const ifxsqli::ColumnDesc& col, std
                 postDriverError(s->diag, "22003", "numeric value out of range");
                 return SQL_ERROR;
             case NativeConvertStatus::kUnsupported:
-                postDriverError(s->diag, "07006", "restricted data type attribute violation");
+                postDriverError(s->diag, "07006",
+                                "restricted data type attribute violation: column " + col.name + " (" +
+                                    typeNameFor(col) + ") can't be converted to C type " + std::to_string(targetType));
                 return SQL_ERROR;
         }
     }
@@ -567,30 +594,6 @@ IFXODBC_EXPORT SQLRETURN SQL_API SQLDescribeParam(SQLHSTMT StatementHandle, SQLU
 namespace {
 
 // Shared by SQLColAttribute and its ODBC 2 name SQLColAttributes.
-const char* typeNameFor(const ifxsqli::ColumnDesc& col) {
-    using namespace ifxsqli::ifxtype;
-    if (isSmartLobColumn(col)) return col.extendedTypeName == "clob" ? "clob" : "blob";
-    switch (col.ifxType) {
-        case kChar: return "char";
-        case kSmallInt: return "smallint";
-        case kInteger: return "integer";
-        case kFloat: return "float";
-        case kSmallFloat: return "smallfloat";
-        case kDecimal: return "decimal";
-        case kSerial: return "serial";
-        case kDate: return "date";
-        case kDatetime: return "datetime";
-        case kByte: return "byte";
-        case kText: return "text";
-        case kVarchar: return "varchar";
-        case kInterval: return "interval";
-        case kNVarchar: return "nvarchar";
-        case kBoolean: return "boolean";
-        case kBigInt: return "bigint";
-        case kBigSerial: return "bigserial";
-        default: return col.extendedTypeName.empty() ? "unknown" : col.extendedTypeName.c_str();
-    }
-}
 
 SQLRETURN writeStringAttribute(std::string_view value, SQLPOINTER out, SQLSMALLINT bufferLength, SQLSMALLINT* lengthPtr,
                                DiagQueue& diag) {
