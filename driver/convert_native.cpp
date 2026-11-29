@@ -43,8 +43,7 @@ std::expected<std::optional<std::int64_t>, Error> decodeAsInt64(const ColumnDesc
         default: { // kBigInt / kBigSerial
             auto v = decodeBigInt(raw);
             if (!v) return std::unexpected(v.error());
-            if (!*v) return std::optional<std::int64_t>{};
-            return std::optional<std::int64_t>(**v);
+            return *v;
         }
     }
 }
