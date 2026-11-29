@@ -13,10 +13,13 @@ runs:
       run: |
         wget -qO /tmp/llvm.sh https://apt.llvm.org/llvm.sh
         sudo bash /tmp/llvm.sh ${{ inputs.llvm-version }}
-        sudo apt-get install -y ninja-build unixodbc unixodbc-dev odbcinst libssl-dev \
+        sudo apt-get install -y ninja-build unixodbc unixodbc-dev odbcinst libssl-dev g++-14 \
           clang-format-${{ inputs.llvm-version }} clang-tidy-${{ inputs.llvm-version }}
         sudo update-alternatives --install /usr/bin/clang++ clang++ /usr/bin/clang++-${{ inputs.llvm-version }} 100
         sudo update-alternatives --install /usr/bin/clang clang /usr/bin/clang-${{ inputs.llvm-version }} 100
+        # Ubuntu 24.04 defaults to libstdc++ 13, whose <expected> Clang can't use.
+        echo "CXXFLAGS=--gcc-install-dir=/usr/lib/gcc/x86_64-linux-gnu/14" >> "$GITHUB_ENV"
+        echo "LDFLAGS=--gcc-install-dir=/usr/lib/gcc/x86_64-linux-gnu/14" >> "$GITHUB_ENV"
     - if: inputs.agent == 'true'
       shell: bash
       run: |
