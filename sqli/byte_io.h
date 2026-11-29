@@ -50,26 +50,19 @@ public:
         for (std::size_t i = s.size(); i < width; ++i) u8(0);
     }
 
-    // u16 length-prefix (string length + 1 for the NUL) + bytes + explicit NUL.
-    // This is the recurring "length-prefixed string" shape used for
-    // usernames, server/database names, version strings, env var names, etc.
+    // Handshake string: u16 length including the NUL, the bytes, then the NUL.
     void lenPrefixedString(std::string_view s) {
         u16(static_cast<std::uint16_t>(s.size() + 1));
         raw(s);
         u8(0);
     }
 
-    // Same shape but with a length of 0 and no bytes at all, used when a
-    // field (e.g. password, database name) is absent.
+    // An absent handshake string: length 0, no bytes.
     void emptyLenPrefixed() { u16(0); }
 
-    // The statement protocol's "char" field shape (distinct from the
-    // handshake blob's lenPrefixedString above): a length prefix that does
-    // NOT include a NUL, the raw bytes, then a single zero pad byte if and
-    // only if the string length is odd (2-byte wire alignment - confirmed
-    // against a live capture, see docs/protocol-notes.md). ifxChar2 uses a
-    // u16 length (e.g. SQ_COMMAND text, database/cursor names); ifxChar4
-    // uses a u32 length (e.g. SQ_PREPARE's SQL text).
+    // The statement protocol's "char" field: a length without the NUL, the
+    // bytes, then one zero pad byte if the length is odd. ifxChar2 has a u16
+    // length, ifxChar4 a u32 length.
     void ifxChar2(std::string_view s) {
         u16(static_cast<std::uint16_t>(s.size()));
         raw(s);
@@ -151,9 +144,7 @@ public:
         return cstring(n);
     }
 
-    // Statement-protocol "char" field: u16 length (no NUL), that many raw
-    // bytes, then a pad byte skipped if the length was odd. Mirrors
-    // ByteWriter::ifxChar2 - see its comment for the confirmed padding rule.
+    // Reads what ByteWriter::ifxChar2 writes.
     [[nodiscard]] std::string ifxChar2() {
         std::uint16_t n = u16();
         auto b = bytes(n);
@@ -177,14 +168,8 @@ private:
     std::size_t pos_ = 0;
 };
 
-// Decodes the legacy "long int" 10-byte format used by SQ_INSERTDONE's
-// serial8Inserted field (confirmed live - see docs/protocol-notes.md): a
-// u16 sign (0 = no value/sentinel, 1 = positive, -1 = negative) followed by
-// two 4-byte halves stored in an unusual order (bytes [6..9] then [2..5]
-// relative to the 10-byte buffer's start) that get reassembled high-half-
-// first into a plain 64-bit value, then negated if the sign was -1. Distinct
-// from the plain 8-byte big-endian BIGINT column encoding - this format is
-// only used for this one legacy field.
+// Decodes the 10-byte legacy "long int" from SQ_INSERTDONE: a u16 sign
+// (0 = none, 1, -1), then the low half at [2..5] and the high half at [6..9].
 [[nodiscard]] inline std::optional<std::int64_t> decodeLegacyLongInt(std::span<const std::byte> b) {
     auto byte = [&](std::size_t i) { return std::to_integer<std::uint64_t>(b[i]); };
     std::int16_t sign = static_cast<std::int16_t>((byte(0) << 8) | byte(1));

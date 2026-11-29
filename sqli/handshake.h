@@ -28,14 +28,11 @@ struct ConnectResult {
     std::uint32_t cap3 = 0;
 };
 
-// Performs the SQLI connect handshake (SLTYPE_CONREQ) over an already-open
-// socket. See docs/protocol-notes.md "Connect handshake" for the byte layout
-// this implements, confirmed against a live server capture.
+/// Runs the SQLI connect handshake (SLTYPE_CONREQ) on an open socket.
 [[nodiscard]] std::expected<ConnectResult, Error> performHandshake(TcpSocket& sock, const ConnectParams& params);
 
-// Builds the raw connect-request bytes (SL header + binary blob) without
-// sending them anywhere. Exposed for regression testing against a frozen
-// known-good capture; see tests/sqli/test_handshake_encode.cpp.
+/// The connect request bytes, exposed so tests can compare them against a
+/// recorded capture.
 [[nodiscard]] std::vector<std::byte> encodeConnectRequest(const ConnectParams& params);
 
 } // namespace ifxsqli

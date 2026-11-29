@@ -12,16 +12,14 @@ namespace ifxsqli {
 
 namespace {
 
-// Fixed protocol-identifying constants. These select the wire dialect
-// (onsoctcp/TCP, "SQLI 0600" framing) and must match exactly for the server
-// to understand the request - see docs/protocol-notes.md.
+// Wire dialect identifiers; the server rejects anything else.
 constexpr std::string_view kFloatType = "IEEEM";
 constexpr std::string_view kApplType = "sqlexec";      // padded to 12 bytes
 constexpr std::string_view kApplId = "sqli";
 constexpr std::string_view kProtSqliOl = "ol";          // padded to 8 bytes
 constexpr std::string_view kNetTlitcp = "tlitcp";       // padded to 8 bytes
 constexpr std::uint32_t kProtocolLevel = 61;
-constexpr std::uint32_t kProtocolVersion = 316;         // echoed back as Cap_1; confirmed load-bearing
+constexpr std::uint32_t kProtocolVersion = 316;         // echoed back as Cap_1
 constexpr std::uint16_t kTagAssoc = 100;
 constexpr std::uint16_t kTagAscBinary = 101;
 constexpr std::uint16_t kTagApplType = 108;
@@ -42,9 +40,7 @@ constexpr std::uint8_t kSlTypeRedirect = 13;
 constexpr std::uint16_t kTagError = 102;
 constexpr std::uint16_t kTagRedirect = 103;
 
-// The minimal environment-variable set the real driver sends; unclear which
-// (if any) are strictly required, so we mirror the observed set. See
-// docs/protocol-notes.md.
+// The environment set other SQLI clients send at connect time.
 struct EnvVar {
     std::string_view name;
     std::string_view value;
@@ -96,7 +92,7 @@ std::vector<std::byte> encodeConnectBlob(const ConnectParams& params) {
     w.u32(kStmtOptions);
 
     w.lenPrefixedString(params.serverName);
-    w.emptyLenPrefixed(); // database name: sent as a separate message post-connect, see notes
+    w.emptyLenPrefixed(); // database is opened after the handshake
 
     w.u16(0);
     w.u16(0);
@@ -118,7 +114,7 @@ std::vector<std::byte> encodeConnectBlob(const ConnectParams& params) {
     std::uint32_t pid = static_cast<std::uint32_t>(getpid());
 #endif
     w.u32(pid);
-    w.u32(1); // "thread id" - single-threaded per connection at this layer
+    w.u32(1); // thread id
     w.lenPrefixedString("localhost");
     w.u16(0);
     w.lenPrefixedString(".");
@@ -205,11 +201,8 @@ std::expected<ConnectResult, Error> recvConnectResponse(TcpSocket& sock) {
         if (std::uint16_t lenB = r.u16(); lenB > 0) r.skip(lenB);
         r.skip(24);
 
-        // This trailing tag/diagnostic block is only load-bearing when the
-        // outer envelope is SLType 3 (accepted-with-error); for a plain
-        // SLType 2 accept the server always sends it - even on a fully
-        // successful connection, as confirmed by capture - so it must not
-        // fail the connection here. See docs/protocol-notes.md.
+        // The server sends this diagnostic block even on success; it only
+        // carries an error when the envelope is SLType 3.
         std::uint16_t finalTag = r.u16();
         std::uint16_t svcError = 0;
         if (finalTag == kTagError) {

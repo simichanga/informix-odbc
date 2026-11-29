@@ -23,9 +23,7 @@ namespace ifxsqli {
 
 namespace {
 
-// Opt-in raw wire trace for protocol debugging (IFX_SQLI_TRACE=1). Prints a
-// hex dump of every send()/recv() to stderr - see docs/protocol-notes.md's
-// "raw byte capture" debugging note.
+// IFX_SQLI_TRACE=1 hex-dumps every send and receive to stderr.
 bool traceEnabled() {
     static const bool enabled = [] {
         const char* v = std::getenv("IFX_SQLI_TRACE");
@@ -75,11 +73,7 @@ Error lastSocketError(const std::string& what) {
 }
 
 #if !defined(_WIN32)
-// Formats an OpenSSL error for an SSL_connect/SSL_write/SSL_read call that
-// just returned `ret` (<= 0, meaning "not a plain success") - SSL_get_error
-// classifies *why*, and for anything other than a clean peer-initiated
-// shutdown, ERR_error_string drains the thread-local OpenSSL error queue
-// for the underlying reason (protocol mismatch, cert problem, etc.).
+// Describes why an SSL_connect/read/write call returned `ret` <= 0.
 Error sslError(SSL* ssl, int ret, const std::string& what) {
     int code = SSL_get_error(ssl, ret);
     if (code == SSL_ERROR_ZERO_RETURN) {
@@ -176,12 +170,13 @@ std::expected<TcpSocket, Error> TcpSocket::connect(const std::string& host, int 
             ::close(toNative(fd));
             return std::unexpected(Error{ErrorKind::Transport, "SSL_CTX_new failed"});
         }
-        // No certificate verification yet (SSL_VERIFY_NONE) - see this
-        // function's own doc comment in transport.h: this encrypts the
-        // wire but doesn't yet authenticate the server, a deliberate,
-        // documented gap for this pass (would need CA trust configuration
-        // this driver has no connection-string surface for yet).
-        SSL_CTX_set_verify(ctx, SSL_VERIFY_NONE, nullptr);
+        SSL_CTX_set_verify(ctx, SSL_VERIFY_PEER, nullptr);
+        SSL_CTX_set_min_proto_version(ctx, TLS1_2_VERSION);
+        if (SSL_CTX_set_default_verify_paths(ctx) != 1) {
+            SSL_CTX_free(ctx);
+            ::close(toNative(fd));
+            return std::unexpected(Error{ErrorKind::Transport, "could not load the system CA store"});
+        }
         SSL* ssl = SSL_new(ctx);
         if (!ssl) {
             SSL_CTX_free(ctx);
@@ -189,6 +184,8 @@ std::expected<TcpSocket, Error> TcpSocket::connect(const std::string& host, int 
             return std::unexpected(Error{ErrorKind::Transport, "SSL_new failed"});
         }
         SSL_set_fd(ssl, toNative(fd));
+        SSL_set_tlsext_host_name(ssl, host.c_str());
+        SSL_set1_host(ssl, host.c_str());
         int r = SSL_connect(ssl);
         if (r != 1) {
             auto err = sslError(ssl, r, "TLS handshake failed");
@@ -269,10 +266,7 @@ std::expected<std::vector<std::byte>, Error> TcpSocket::readExactN(std::size_t n
 void TcpSocket::close() {
 #if !defined(_WIN32)
     if (ssl_) {
-        // SSL_shutdown's return doesn't matter here - close() has no error
-        // channel and the socket is coming down either way; a clean
-        // bidirectional shutdown is a nicety, not something a caller could
-        // act on.
+        // Best effort; close() has no way to report failure.
         SSL_shutdown(static_cast<SSL*>(ssl_));
         SSL_free(static_cast<SSL*>(ssl_));
         ssl_ = nullptr;

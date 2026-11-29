@@ -42,10 +42,8 @@ std::vector<std::byte> writeBigEndian(Int v) {
     return out;
 }
 
-// The "hundred's complement" transform used for negative DECIMAL mantissas:
-// 99-complement every digit, then add 1 to the rightmost digit, propagating
-// carry leftwards. This is an involution (applying it twice restores the
-// original digits), so it's used for both directions - see decodeDecimal.
+// Hundred's complement of a base-100 mantissa: 99 minus each pair, then +1
+// with carry. It is its own inverse.
 void hundredsComplementInPlace(std::vector<int>& digits) {
     for (auto& d : digits) d = 99 - d;
     for (auto it = digits.rbegin(); it != digits.rend(); ++it) {
@@ -156,8 +154,7 @@ std::vector<std::byte> encodeBoolean(bool v) {
     return out;
 }
 
-// Confirmed live: DATE's day count is relative to 1899-12-31, which is
-// 25568 days before the Unix epoch (1970-01-01).
+// Days from 1899-12-31 to 1970-01-01.
 constexpr std::int32_t kIfxEpochToUnixEpochDays = 25568;
 
 std::expected<std::optional<std::int32_t>, Error> decodeDateUnixDays(std::span<const std::byte> raw) {
@@ -217,9 +214,7 @@ std::expected<std::optional<std::string>, Error> decodeDecimal(std::span<const s
         if (d != 0) { isZero = false; break; }
     }
     if (isZero) {
-        // Canonical zero: exponent byte 0x80 (sign bit set, magnitude 0),
-        // confirmed live. trueExp in this case isn't a real digit-placement
-        // exponent, so it's not used.
+        // Zero is exponent 0x80 with an all-zero mantissa.
         std::string s = "0";
         if (scale > 0) s += "." + std::string(scale, '0');
         return s;
@@ -285,11 +280,7 @@ std::expected<DecimalBindEncoding, Error> encodeDecimal(std::string_view decimal
 
     auto scale = static_cast<std::uint16_t>(fracPart.size());
 
-    // BigDecimal's unscaledValue digit string: intPart+fracPart with
-    // leading zeros stripped (a plain "0.01" literal has digits "001"
-    // before stripping but unscaledValue is "1", not "001" - confirmed
-    // against convFromBigDecimal, which derives everything below from
-    // this stripped string, not from the literal's own formatting).
+    // The unscaled digits, with leading zeros stripped ("0.01" becomes "1").
     std::string combined;
     combined.reserve(intPart.size() + fracPart.size());
     combined += intPart;
@@ -298,14 +289,9 @@ std::expected<DecimalBindEncoding, Error> encodeDecimal(std::string_view decimal
     bool isZero = firstNonZero == std::string::npos;
     std::string unscaled = isZero ? "0" : combined.substr(firstNonZero);
 
-    // Mirrors convFromBigDecimal's exp-parity/prepend logic exactly (see
-    // sqli/types.h's encodeDecimal doc comment): trueExp is derived from
-    // buflen-scale, not from where the decimal point falls in the
-    // formatted literal, and a leading '0' digit is prepended only when
-    // that difference is odd. Also applies uniformly to the zero case
-    // (unscaled="0", buflen=1), matching convFromBigDecimal falling
-    // through to this same derivation even when dec_exp is separately
-    // overridden to the canonical -64 for zero.
+    // The base-100 exponent comes from (digit count - scale), and a leading 0
+    // digit is added when that difference is odd so digits pair up around the
+    // decimal point. Zero goes through the same path.
     int buflen = static_cast<int>(unscaled.size());
     int exp = buflen - static_cast<int>(scale);
     std::vector<char> unpack(unscaled.begin(), unscaled.end());
@@ -326,10 +312,7 @@ std::expected<DecimalBindEncoding, Error> encodeDecimal(std::string_view decimal
 
     std::uint8_t exponentByte;
     if (isZero) {
-        // Canonical zero (matches decodeDecimal's own special case):
-        // magnitude bits aren't meaningful, sign is dropped regardless of
-        // the literal's own leading '-' (matches BigDecimal.ZERO
-        // comparison being sign-blind).
+        // Zero has no sign on the wire.
         exponentByte = 0x80;
         std::fill(mantissa.begin(), mantissa.end(), 0);
     } else if (!negative) {
@@ -352,9 +335,8 @@ std::expected<DecimalBindEncoding, Error> encodeDecimal(std::string_view decimal
 
 namespace {
 
-// Field order matches wire order: YEAR (2 mantissa bytes / 4 decimal
-// digits) then MONTH/DAY/HOUR/MINUTE/SECOND (1 mantissa byte each). Shared
-// by decodeDatetime and encodeDatetime so both directions can't drift.
+// Wire field order. YEAR takes two digit pairs and every later field one.
+// Shared by the encoder and decoder.
 struct DatetimeField {
     unsigned tu;
     unsigned mantissaBytes;
@@ -445,9 +427,7 @@ std::expected<std::optional<DatetimeValue>, Error> decodeDatetime(std::span<cons
         for (std::size_t i = 0; i < fractionMantissaBytes; ++i) {
             int pair = digits[idx + i];
             bool lastPairIsOdd = (i + 1 == fractionMantissaBytes) && (fractionDigits % 2 != 0);
-            // The trailing digit of an odd-length fraction is padded with a
-            // zero on the wire (e.g. FRACTION(5) .12345 -> [12][34][50]) -
-            // drop that padding digit rather than treating it as real.
+            // An odd-length fraction is right-padded with a zero digit.
             fractionValue = lastPairIsOdd ? (fractionValue * 10 + pair / 10) : (fractionValue * 100 + pair);
         }
         result.fraction = fractionValue;
@@ -483,17 +463,10 @@ std::expected<std::vector<std::byte>, Error> encodeDatetime(const DatetimeValue&
             mantissa.push_back(fieldValue);
         }
     }
-    // The exponent byte's biased magnitude is fixed to this whole-field
-    // pair count even when FRACTION pairs follow - DATETIME's "decimal
-    // point" always sits right after SECOND (confirmed live: a YEAR TO
-    // FRACTION(5) value's wire exponent encoded 7, the YEAR..SECOND pair
-    // count, not 10, the total mantissa byte count including fraction).
+    // The decimal point sits right after SECOND, so FRACTION pairs don't count
+    // toward the exponent.
     auto wholeFieldPairs = static_cast<std::uint16_t>(mantissa.size());
     if (fractionDigits > 0) {
-        // Zero-pad the fraction value to the qualifier's declared width,
-        // then split into digit pairs left to right - confirmed live
-        // convention (see decodeDatetime's doc comment): a trailing odd
-        // digit is padded with a zero, not left-padded.
         char buf[8];
         std::snprintf(buf, sizeof(buf), "%0*d", static_cast<int>(fractionDigits), value.fraction);
         for (unsigned p = 0; p < fractionDigits; p += 2) {
@@ -503,8 +476,6 @@ std::expected<std::vector<std::byte>, Error> encodeDatetime(const DatetimeValue&
         }
     }
 
-    // Always positive - no hundred's-complement step, since datetimes
-    // aren't signed (unlike DECIMAL's negative case).
     auto exponentByte = static_cast<std::uint8_t>(0x80 | ((64 + wholeFieldPairs) & 0x7F));
 
     std::vector<std::byte> data;
@@ -518,22 +489,10 @@ std::expected<std::vector<std::byte>, Error> encodeDatetime(const DatetimeValue&
 
 namespace {
 
-// Un-normalizes an INTERVAL's packed digits back to a plain, zero-padded
-// `2*expectedMantissa`-char digit string, and returns the sign - the
-// un-normalization machinery shared by both interval classes (see
-// decodeIntervalYearMonth's doc comment in sqli/types.h for the
-// live-capture-derived reasoning: INTERVAL reuses DECIMAL's floating
-// representation, not DATETIME's fixed-point one, so leading zero-pairs
-// may have been stripped and need restoring before the digit string means
-// what the qualifier says it should).
-//
-// Deliberately does NOT trim the result down to the qualifier's actual
-// digit count - unlike YEAR-MONTH's single leading field, DAY-FRACTION has
-// *two* independently-padded regions (the leading field's own front pad
-// when its width is odd, and FRACTION's own back pad when its digit count
-// is odd - see decodeIntervalDayFraction's doc comment), so a single
-// blanket trim on the whole string is wrong. Callers own trimming each
-// field's own raw slice instead.
+// Restores the leading zero pairs the server strips from INTERVAL values on
+// fetch, yielding 2 * expectedMantissa digits plus the sign. Trimming is left
+// to the caller: the leading field pads at the front and FRACTION at the
+// back, so no single trim is right for both.
 struct IntervalDigits {
     int sign;
     std::string digits; // 2*expectedMantissa chars, caller trims per field
@@ -576,11 +535,7 @@ std::int64_t parseIntervalDigits(std::string_view s) {
     return v;
 }
 
-// The leading field occupies the first `2*leadingPairBytes` chars of the
-// un-normalized digit string; when its declared width is odd, that raw
-// slice has one extra digit at the front (confirmed live via `INTERVAL
-// MONTH(3) TO MONTH` holding 43: raw slice "0043", correct 3-digit value
-// "043", not "004") - drop it there, not trim the whole string.
+// An odd-width leading field has its spare digit at the front.
 std::string_view trimLeadingField(std::string_view rawSlice, unsigned leadingWidth) {
     return rawSlice.substr(rawSlice.size() - leadingWidth);
 }
@@ -601,8 +556,6 @@ std::expected<std::optional<std::int64_t>, Error> decodeIntervalYearMonth(std::s
     if (leadingWidth < 1 || leadingWidth > 9) {
         return std::unexpected(Error{ErrorKind::Protocol, "INTERVAL: malformed qualifier byte"});
     }
-    // MONTH is a plain trailing field (like DAY-FRACTION's HOUR/MINUTE/
-    // SECOND) only when it's not itself the leading field.
     unsigned leadingPairBytes = (leadingWidth + 1) / 2;
     bool hasMonthField = (end == 2 && start != 2);
     std::size_t expectedMantissa = leadingPairBytes + (hasMonthField ? 1 : 0);
@@ -617,9 +570,7 @@ std::expected<std::optional<std::int64_t>, Error> decodeIntervalYearMonth(std::s
 
     std::int64_t months;
     if (start == 2) {
-        // MONTH TO MONTH: a single field that's already a total-months
-        // value, not years - the decompiled reference's separate branch
-        // for this case (no years/12 split).
+        // MONTH TO MONTH already holds total months.
         months = parseIntervalDigits(leadingStr);
     } else {
         months = parseIntervalDigits(leadingStr) * 12;
@@ -666,9 +617,6 @@ std::expected<std::optional<IntervalDayFractionValue>, Error> decodeIntervalDayF
         case 8: result.minute = leadingValue; break;
         case 10: result.second = leadingValue; break;
     }
-    // Every whole field after the leading one is a plain 2-digit 0-99
-    // value (HOUR 0-23, MINUTE/SECOND 0-59) - never wide like the leading
-    // field can be, so no leading-field-style trimming applies here.
     std::size_t pos = 2 * leadingPairBytes;
     for (unsigned tu = start + 2; tu <= wholeEnd; tu += 2) {
         std::int64_t value = parseIntervalDigits(std::string_view(digitStr).substr(pos, 2));
@@ -680,12 +628,7 @@ std::expected<std::optional<IntervalDayFractionValue>, Error> decodeIntervalDayF
         }
     }
     if (fractionDigits > 0) {
-        // FRACTION's raw slice is `2*fractionPairBytes` chars; when
-        // fractionDigits is odd, the *last* char of that slice is padding
-        // (matching decodeDatetime's own FRACTION convention exactly -
-        // this is a coincidence of two unrelated mechanisms landing on the
-        // same padding side, not shared code: DATETIME never needs
-        // un-normalizing in the first place).
+        // An odd-length fraction is right-padded, as in DATETIME.
         std::string_view fracRaw = std::string_view(digitStr).substr(pos, 2 * fractionPairBytes);
         result.fraction = static_cast<int>(parseIntervalDigits(fracRaw.substr(0, fractionDigits)));
         result.fractionDigits = static_cast<int>(fractionDigits);
@@ -696,12 +639,8 @@ std::expected<std::optional<IntervalDayFractionValue>, Error> decodeIntervalDayF
 
 namespace {
 
-// Appends `value` as `width` zero-padded decimal digits to `mantissa`, one
-// pair per slot. When `width` is odd, one extra zero digit is prepended to
-// reach an even pair count - the front-padding convention
-// decodeIntervalDigits's trimLeadingField undoes on the fetch side (see its
-// doc comment), reproduced here directly rather than inverted, since the
-// bind direction never goes through un-normalization at all.
+// Appends `value` as `width` zero-padded digits, padding an odd width at the
+// front.
 void pushLeadingField(std::vector<int>& mantissa, std::int64_t value, unsigned width) {
     char buf[16];
     std::snprintf(buf, sizeof(buf), "%0*lld", static_cast<int>(width), static_cast<long long>(value));
@@ -713,10 +652,7 @@ void pushLeadingField(std::vector<int>& mantissa, std::int64_t value, unsigned w
     }
 }
 
-// Appends a FRACTION value's digits, back-padding with a trailing zero when
-// `fractionDigits` is odd - matching decodeDatetime's own FRACTION
-// convention (encodeDatetime does the identical thing for DATETIME's
-// FRACTION suffix).
+// Appends FRACTION digits, padding an odd count at the back.
 void pushFractionField(std::vector<int>& mantissa, int fractionValue, unsigned fractionDigits) {
     char buf[8];
     std::snprintf(buf, sizeof(buf), "%0*d", static_cast<int>(fractionDigits), fractionValue);
@@ -727,11 +663,7 @@ void pushFractionField(std::vector<int>& mantissa, int fractionValue, unsigned f
     }
 }
 
-// Shared SQ_BIND framing for both interval classes: u16 length prefix, then
-// the exponent byte (positive sign bit vs. hundred's-complement negative,
-// same convention encodeDecimal/decodePackedDigits use), then the mantissa
-// bytes as-is - no stripping, unlike the fetch direction (see
-// encodeIntervalYearMonth's doc comment in sqli/types.h for why).
+// INTERVAL bind framing: u16 length, exponent byte, unstripped mantissa.
 std::vector<std::byte> packIntervalMantissa(std::vector<int> mantissa, int sign, int unnormalizedExp) {
     std::uint8_t exponentByte;
     if (sign < 0) {
@@ -773,9 +705,7 @@ std::expected<std::vector<std::byte>, Error> encodeIntervalYearMonth(std::int64_
 
     std::vector<int> mantissa;
     if (start == 2) {
-        // MONTH TO MONTH: a single field that's already a total-months
-        // value, no years/12 split (matches decodeIntervalYearMonth's
-        // start==2 branch).
+        // MONTH TO MONTH already holds total months.
         pushLeadingField(mantissa, magnitude, leadingWidth);
     } else {
         pushLeadingField(mantissa, magnitude / 12, leadingWidth);

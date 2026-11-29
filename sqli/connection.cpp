@@ -18,13 +18,8 @@ constexpr std::uint16_t kSqEot = 12;
 constexpr std::uint16_t kSqXactStat = 99;
 constexpr std::uint16_t kOpSelectDatabase = 36;
 
-// The exact 8-byte client capability offer the real driver sends in
-// SQ_PROTOCOLS (confirmed byte-for-byte against tests/fixtures/
-// handshake_capture_ids14.10.txt); the server ANDs it against its own
-// supported set and echoes back the intersection. Byte[6] bit 0x20 (bit 50
-// overall) is the one this driver currently cares about: whether DESCRIBE
-// responses use 4-byte (vs 2-byte) offset/length fields. See
-// docs/protocol-notes.md.
+// Client capability offer for SQ_PROTOCOLS. The server replies with the
+// intersection of this and what it supports.
 constexpr std::uint8_t kClientProtocols[8] = {0xFF, 0xFC, 0x7F, 0xFC, 0x3C, 0x8C, 0xAA, 0x97};
 
 std::expected<std::uint16_t, Error> readU16(TcpSocket& sock) {
@@ -41,8 +36,7 @@ std::expected<std::uint32_t, Error> readU32(TcpSocket& sock) {
     return r.u32();
 }
 
-// Statement-protocol "char" field: u16 length (no NUL) + bytes + a pad byte
-// consumed iff the length is odd (see ByteWriter::ifxChar2).
+// u16 length, bytes, and one pad byte when the length is odd.
 std::expected<std::string, Error> readIfxChar2(TcpSocket& sock) {
     auto lenR = readU16(sock);
     if (!lenR) return std::unexpected(lenR.error());
@@ -60,8 +54,7 @@ std::expected<std::string, Error> readIfxChar2(TcpSocket& sock) {
     return s;
 }
 
-// Reads a SQ_ERROR(13) payload (sqlcode/isamcode/offset/message) for
-// surfacing in an Error. Assumes the tag itself has already been consumed.
+// Reads an SQ_ERROR body (the tag already consumed) into an Error.
 std::expected<Error, Error> readErrorRecord(TcpSocket& sock) {
     auto sqlcodeRaw = readU16(sock);
     if (!sqlcodeRaw) return std::unexpected(sqlcodeRaw.error());
@@ -77,23 +70,55 @@ std::expected<Error, Error> readErrorRecord(TcpSocket& sock) {
     return Error{ErrorKind::Server, "sqlcode " + std::to_string(sqlcode) + ": " + message};
 }
 
-// Sends SQ_PROTOCOLS(126) right after the handshake, per decompiled
-// IfxSqliConnect.enhancedProtocolMechanism()/IfxSqli.{send,receive}Protocols,
-// cross-checked against the golden capture. Unlike most send* helpers here,
-// this one is NOT self-terminated by the SQ_PROTOCOLS payload alone: the real
-// driver follows it with a bare SQ_EOT as a separate write, and the server's
-// reply is the protocols response immediately followed by its own SQ_EOT in
-// the same message. Omitting that trailing EOT leaves the server waiting for
-// more input forever - it never replies at all.
+// Reads a reply that may carry DONE, COST, XACTSTAT and ERROR records up to
+// SQ_EOT. Anything else is a protocol error rather than a silent desync.
+std::expected<void, Error> readSimpleReply(TcpSocket& sock) {
+    std::optional<Error> pendingError;
+    for (;;) {
+        auto tag = readU16(sock);
+        if (!tag) return std::unexpected(tag.error());
+        if (*tag == kSqEot) break;
+
+        switch (*tag) {
+            case opcode::kDone: {
+                if (!readU16(sock)) return std::unexpected(Error{ErrorKind::Transport, "read failed (warnings)"});
+                if (!readU32(sock) || !readU32(sock) || !readU32(sock)) {
+                    return std::unexpected(Error{ErrorKind::Transport, "read failed (done fields)"});
+                }
+                break;
+            }
+            case opcode::kCost: {
+                auto b = sock.readExactN(8);
+                if (!b) return std::unexpected(b.error());
+                break;
+            }
+            case opcode::kError: {
+                auto err = readErrorRecord(sock);
+                if (!err) return std::unexpected(err.error());
+                pendingError = *err;
+                break;
+            }
+            case kSqXactStat: {
+                if (!readU16(sock) || !readU16(sock) || !readU16(sock)) {
+                    return std::unexpected(Error{ErrorKind::Transport, "read failed (xactstat fields)"});
+                }
+                break;
+            }
+            default:
+                return std::unexpected(
+                    Error{ErrorKind::Protocol, "unexpected tag " + std::to_string(*tag) + " in command reply"});
+        }
+    }
+
+    if (pendingError) return std::unexpected(*pendingError);
+    return {};
+}
+
+// SQ_PROTOCOLS must be followed by a separate bare SQ_EOT, or the server
+// never replies. The reply carries its own trailing SQ_EOT.
 struct ProtocolCapabilities {
     bool has4ByteOffsets = false;
-    // Byte[6] bit 0x08 (bit 52 overall, decompiled IfxSqliConnect's
-    // handleProtocolByte_7) - whether SQ_GETROUTINE/receiveHandle use the
-    // named-parameters wire framing (a leading isRoutineById byte plus a
-    // db-name field) or the plain signature-only framing. Needed for the
-    // fastpath RPC subsystem smart LOBs use (sqli/fastpath.cpp) - not
-    // consulted anywhere else yet. Confirmed live against this project's
-    // IDS 14.10 dev container: set.
+    // Bit 52 (byte 6, 0x08): SQ_GETROUTINE uses named-parameters framing.
     bool namedParametersSupported = false;
 };
 
@@ -129,43 +154,32 @@ std::expected<ProtocolCapabilities, Error> negotiateProtocols(TcpSocket& sock) {
     ProtocolCapabilities caps;
     if (data->size() > 6) {
         unsigned char byte6 = std::to_integer<unsigned char>((*data)[6]);
-        // Bit 50 overall (byte[6] bit 0x20): whether the server uses 4-byte
-        // (vs 2-byte) offset/length fields in DESCRIBE/TUPLE/etc - see
-        // docs/protocol-notes.md for the full field-by-field breakdown.
+        // Bit 50 (byte 6, 0x20): 4-byte offsets in DESCRIBE, TUPLE and friends.
         caps.has4ByteOffsets = (byte6 & 0x20) != 0;
         caps.namedParametersSupported = (byte6 & 0x08) != 0;
     }
     return caps;
 }
 
-// Sends SQ_INFO(81)/INFO_ENV(6) right after protocol negotiation, per
-// decompiled IfxSqli.sendEnv() and confirmed against the golden capture. The
-// server rejects an empty env set outright (sqlcode -208), so this sends the
-// same DBTEMP/SUBQCACHESZ pair the real driver sends when no connInfo
-// properties override them, plus an explicit DBDATE - confirmed live that
-// without it, date string literals (e.g. `DATE('07/29/2026')`) are parsed
-// against whatever locale the server defaults to (which turned out to be
-// ISO-ish, not the Docker image's shell-level DBDATE used by dbaccess),
-// which is surprising and not something a driver should leave to chance.
-// `Y4MD-` pins it to an unambiguous ISO year-month-day order regardless of
-// server default. The server replies with a bare SQ_EOT.
+// SQ_INFO / INFO_ENV. The server rejects an empty set (-208). DBDATE is pinned
+// to Y4MD- so date literals parse the same regardless of server defaults.
 std::expected<void, Error> sendEnv(TcpSocket& sock) {
     constexpr std::uint16_t kOpInfo = 81;
     constexpr std::uint16_t kInfoEnv = 6;
     ByteWriter w;
     w.u16(kOpInfo);
     w.u16(kInfoEnv);
-    w.u16(54); // total length (see docs/protocol-notes.md for the formula)
-    w.u16(12); // longest name length ("SUBQCACHESZ", padded to even)
-    w.u16(6);  // longest value length ("Y4MD-", padded to even)
+    w.u16(54);
+    w.u16(12);  // longest name, "SUBQCACHESZ" padded to even
+    w.u16(6);  // longest value, "Y4MD-" padded to even
     w.ifxChar2("DBTEMP");
     w.ifxChar2("/tmp");
     w.ifxChar2("SUBQCACHESZ");
     w.ifxChar2("10");
     w.ifxChar2("DBDATE");
     w.ifxChar2("Y4MD-");
-    w.u16(0); // INFO_DONE terminator: name length 0
-    w.u16(0); // INFO_DONE terminator: value length 0
+    w.u16(0);  // INFO_DONE: empty name
+    w.u16(0);  // INFO_DONE: empty value
     w.u16(kSqEot);
     if (auto r = sock.writeAll(w.view()); !r) return r;
 
@@ -182,34 +196,17 @@ std::expected<void, Error> sendEnv(TcpSocket& sock) {
     return {};
 }
 
-// Sends the "select database" message observed immediately after a
-// successful handshake in the live capture (docs/protocol-notes.md). The
-// reply's exact shape is Phase 2 (statement protocol) territory we don't yet
-// parse, so we just scan for the SQ_EOT(12) terminator to stay in sync with
-// the stream rather than fully decoding it. This is a narrow, deliberately
-// minimal stand-in - full opcode dispatch replaces it in Phase 2.
+// SQ_DBOPEN. The reply is DONE or ERROR, so a bad database name fails the
+// connect instead of the first statement.
 std::expected<void, Error> selectDatabase(TcpSocket& sock, const std::string& database) {
     ByteWriter w;
     w.u16(kOpSelectDatabase);
-    // Database name is the standard statement-protocol "char" field
-    // (u16 length + raw bytes + pad-if-odd) - confirmed live: an unconditional
-    // trailing NUL byte (this driver's original assumption, based on only ever
-    // testing with the odd-length "sysmaster") breaks alignment for any
-    // even-length database name.
     w.ifxChar2(database);
     w.u16(0);
     w.u16(kSqEot);
     if (auto r = sock.writeAll(w.view()); !r) return r;
 
-    constexpr int kMaxFields = 256;
-    for (int i = 0; i < kMaxFields; ++i) {
-        auto b = sock.readExactN(2);
-        if (!b) return std::unexpected(b.error());
-        ByteReader r(*b);
-        auto v = r.u16();
-        if (v == kSqEot) return {};
-    }
-    return std::unexpected(Error{ErrorKind::Protocol, "select-database reply never terminated"});
+    return readSimpleReply(sock);
 }
 
 } // namespace
@@ -217,11 +214,7 @@ std::expected<void, Error> selectDatabase(TcpSocket& sock, const std::string& da
 std::expected<void, Error> SqliConnection::executeCommand(const std::string& sql) {
     ByteWriter w;
     w.u16(opcode::kCommand);
-    // "# of values": decompiled IfxSqli.sendCommand shows writeSmallInt(0)
-    // (u16), but the golden capture proves this field is u32 on connections
-    // that negotiated wide offsets - the same narrow/wide toggle as every
-    // other reserved/length field in this protocol (see
-    // docs/protocol-notes.md). Trust the capture over the decompiled source.
+    // "# of values" is u32 on wide connections, u16 otherwise.
     if (has4ByteOffsets_) {
         w.u32(0);
     } else {
@@ -318,9 +311,7 @@ std::expected<void, Error> SqliConnection::executeCommand(const std::string& sql
                 break;
             }
             case opcode::kInsertDone: {
-                // Confirmed live (18 bytes total): a 10-byte legacy "long
-                // int" serial8Inserted field, then a plain 8-byte big-endian
-                // bigSerialInserted field - see docs/protocol-notes.md.
+                // 10-byte legacy serial8 followed by an 8-byte bigserial.
                 auto serial8 = sock_.readExactN(10);
                 if (!serial8) return std::unexpected(serial8.error());
                 lastSerialInserted_ = decodeLegacyLongInt(*serial8);
@@ -388,33 +379,17 @@ std::expected<std::vector<std::byte>, Error> SqliConnection::fetchSimpleLob(std:
 
 namespace {
 
-// SQ_GETROUTINE(101): resolves a fastpath function signature string to a
-// numeric routine handle, returning it alongside the database name the
-// server echoes back (EXFPROUTINE needs this verbatim - see
-// sendExfpRoutine below). Confirmed live: the signature field uses a
-// 4-byte length prefix (ifxChar4), not the 2-byte ifxChar2 this driver
-// uses almost everywhere else - gated by SQ_PROTOCOLS capability bit 62
-// (isRemove64KLimitSupported, byte[7] & 0x02, true on every server tested
-// so far), per the decompiled reference's getJavaToIfxCharBytes(). This
-// driver doesn't track that bit as its own capability flag yet (only
-// GETROUTINE needs it so far) - always sending ifxChar4 here is safe
-// unconditionally since the request framing this project actually tested
-// live only exists on a server where the bit is set; if a server without
-// it is ever encountered, this needs to become capability-gated like
-// has4ByteOffsets(). The reply's echoed database name, in contrast, uses
-// the plain 2-byte ifxChar2 - confirmed live this asymmetry is real, not
-// a mistake (see readIfxChar2 above). Both the request and the reply are
-// terminated by an explicit SQ_EOT despite neither showing one in
-// IfxSqli.java's own getHandle()/dispatchMsg() source - the same "trust
-// the live capture over an incomplete send* method" situation
-// SQ_PROTOCOLS above already has.
+// SQ_GETROUTINE resolves a signature to a routine handle and echoes the
+// database name, which SQ_EXFPROUTINE needs verbatim. The signature uses a
+// 4-byte length prefix (capability bit 62, set on every server seen); the
+// echoed name uses the usual 2-byte one.
 std::expected<std::pair<std::string, std::int32_t>, Error> getRoutineHandle(TcpSocket& sock,
                                                                               const std::string& signature) {
     ByteWriter w;
     w.u16(opcode::kGetRoutine);
-    w.u8(0); // isRoutineById = false (plain signature lookup, not a cached numeric id)
+    w.u8(0);  // look up by signature, not by cached id
     w.ifxChar4(signature);
-    w.u16(0); // request_fparam = false - this driver never needs the FParam/named-parameter-metadata mechanism
+    w.u16(0);  // no parameter metadata
     w.u16(opcode::kEot);
     if (auto r = sock.writeAll(w.view()); !r) return std::unexpected(r.error());
 
@@ -443,97 +418,50 @@ std::expected<std::pair<std::string, std::int32_t>, Error> getRoutineHandle(TcpS
     return std::make_pair(*dbName, static_cast<std::int32_t>(*handle));
 }
 
-// Appends one SQ_BIND-shaped plain INTEGER fastpath parameter body (no
-// extended owner/name - ifxtype::kInteger is 2, below sendBind's `type >
-// 18` extended-type threshold). The precision field is 2560, confirmed
-// live via a JDBC golden-capture trace for every INTEGER fastpath
-// parameter and return value this driver uses (informix.ifx_lo_open's
-// mode, informix.ifx_lo_close's fd/status) - deliberately NOT this
-// driver's own established plain-INTEGER SQ_BIND precision (4, used for
-// ordinary column binds elsewhere via driver/bind_encode.cpp) - a genuine
-// asymmetry between fastpath and ordinary bind parameters, copied from the
-// trace rather than assumed to match.
+// Plain INTEGER fastpath argument. Fastpath integers use precision 2560,
+// not the 0x0A00 of ordinary binds.
 void appendFastPathIntParam(ByteWriter& w, std::int32_t value) {
     w.u16(ifxtype::kInteger);
-    w.u16(0); // indicator: not NULL
+    w.u16(0);
     w.u16(2560);
     w.bytes(encodeInteger(value));
 }
 
-// Appends one SQ_BIND-shaped UDT-wrapped fastpath parameter body: type,
-// ExtendedOwner (always empty for a fastpath call's own parameters -
-// confirmed live via the golden trace, unlike BOOLEAN's or a smart LOB's
-// *ordinary column* bind, both of which use "informix" - see
-// ifxtype::kUdt's doc comment and createSmartLob's own INSERT-bind
-// encoding), ExtendedTypeName, indicator, precision=0, then the payload
-// self-length-prefixed as [4-byte big-endian length][that many bytes],
-// padded to even. This single shape, confirmed live, covers every
-// fastpath UDT parameter this driver sends: a smart LOB locator
-// (typeName="blob", 72-byte payload - what this function was originally
-// written for), an ifx_lo_spec creation-spec (typeName="ifx_lo_spec",
-// 596-byte payload), and (via appendFastPathLvarcharParam below, which
-// shares this same wire shape despite lvarchar being its own base type
-// code rather than a UDT) a column-name string.
+// Extended-type fastpath argument: type, empty owner, type name, indicator,
+// precision 0, then a u32-length-prefixed payload padded to even. Covers blob
+// locators, ifx_lo_spec and lvarchar.
 void appendFastPathExtendedParam(ByteWriter& w, std::uint16_t type, std::string_view typeName,
                                   std::span<const std::byte> payload) {
     w.u16(type);
     w.ifxChar2("");
     w.ifxChar2(typeName);
-    w.u16(0); // indicator: not NULL
+    w.u16(0);
     w.u16(0); // precision
     w.u32(static_cast<std::uint32_t>(payload.size()));
     w.bytes(payload);
     if (payload.size() & 1) w.u8(0);
 }
 
-// `payload` must be exactly [4-byte big-endian length=72][72-byte locator
-// bytes] - see fetchSmartLob's doc comment. ExtendedTypeName is
-// unconditionally "blob", matching informix.ifx_lo_open's own function
-// signature (`function informix.ifx_lo_open(blob ,integer)`) regardless
-// of whether the real column is BLOB or CLOB - confirmed live.
-//
-// Deliberately does NOT go through appendFastPathExtendedParam's own
-// auto length-prefixing: `payload` already carries its own leading
-// 4-byte length (the locator's own shape, identical to a TUPLE row's
-// smart-LOB column slice minus its leading null-flag byte) - the wire
-// has exactly one length field here, confirmed live. An earlier version
-// of this function routed through appendFastPathExtendedParam and added
-// a second, outer length field on top of that, which is a genuine
-// double-encoding bug: it broke fetchSmartLob for every locator
-// (self-created or not) with sqlcode -937 "blobrecv", caught by
-// comparing a locator round-tripped through a real JDBC driver (which
-// read it fine) against this driver's own fetchSmartLob (which
-// mis-parsed its own malformed request and got the UDR error back).
+// A locator argument. `payload` already carries its u32 length, so it must not
+// be wrapped a second time (the server answers -937). ifx_lo_open is declared
+// on blob, so the type name is "blob" for CLOB columns too.
 void appendFastPathLocatorParam(ByteWriter& w, std::span<const std::byte> payload) {
     w.u16(ifxtype::kUdt);
     w.ifxChar2("");
     w.ifxChar2("blob");
-    w.u16(0); // indicator: not NULL
+    w.u16(0);
     w.u16(0); // precision
     w.bytes(payload);
     if (payload.size() & 1) w.u8(0);
 }
 
-// A fastpath lvarchar-typed parameter (only used by
-// informix.ifx_lo_col_sbinfo's first argument so far, confirmed live -
-// see createSmartLob). lvarchar is its own base type code (43, "L" for
-// long varchar), not a UDT wrapper the way blob/ifx_lo_spec are (44) -
-// confirmed live it still uses the exact same
-// [type][ownerLen=0][typeNameLen]["lvarchar"][indicator][precision=0]
-// [4-byte length][bytes] shape appendFastPathExtendedParam already
-// implements, just with ExtendedTypeName="lvarchar" and a plain type
-// code above 18 (still extended-framed) rather than 44.
 void appendFastPathLvarcharParam(ByteWriter& w, std::string_view text) {
     appendFastPathExtendedParam(w, ifxtype::kLvarchar, "lvarchar",
                                  std::as_bytes(std::span<const char>(text.data(), text.size())));
 }
 
-// SQ_EXFPROUTINE(102) + its embedded SQ_BIND sub-block, sent as one
-// combined write with a single trailing SQ_EOT - confirmed live this is
-// NOT two separate EOT-terminated writes (one after the EXFPROUTINE
-// header, another after the bind block); `paramBodies` is the
-// concatenation of appendFastPathIntParam/appendFastPathLocatorParam
-// calls, `paramCount` how many.
+// SQ_EXFPROUTINE header and the embedded bind block go out as one write
+// with a single trailing SQ_EOT.
 std::expected<void, Error> sendExfpRoutine(TcpSocket& sock, const std::string& dbName, std::int32_t handle,
                                             std::span<const std::byte> paramBodies, std::uint16_t paramCount) {
     ByteWriter w;
@@ -541,7 +469,7 @@ std::expected<void, Error> sendExfpRoutine(TcpSocket& sock, const std::string& d
     w.ifxChar2(dbName);
     w.u32(static_cast<std::uint32_t>(handle));
     w.u16(paramCount);
-    w.u16(0); // request_fparam = false
+    w.u16(0);
     w.u16(opcode::kBind);
     w.u16(paramCount);
     w.bytes(paramBodies);
@@ -549,12 +477,7 @@ std::expected<void, Error> sendExfpRoutine(TcpSocket& sock, const std::string& d
     return sock.writeAll(w.view());
 }
 
-// Reads an SQ_FPROUTINE(103) reply expected to carry exactly one plain
-// INTEGER return value - the only return shape informix.ifx_lo_open (the
-// file descriptor) and informix.ifx_lo_close (a status code this driver
-// doesn't need) produce. Confirmed live: the return value's precision
-// field is also 2560, matching the equally-nonstandard bind-direction
-// value above, not the 4 an ordinary INTEGER column fetch would imply.
+// SQ_FPROUTINE reply with a single INTEGER return value.
 std::expected<std::int32_t, Error> receiveFpRoutineIntReturn(TcpSocket& sock) {
     auto tag = readU16(sock);
     if (!tag) return std::unexpected(tag.error());
@@ -599,19 +522,8 @@ std::expected<std::int32_t, Error> receiveFpRoutineIntReturn(TcpSocket& sock) {
     return value;
 }
 
-// Reads one SQ_FPROUTINE return value's extended/opaque-type framing
-// (type, ExtendedOwner, ExtendedTypeName, indicator, precision) followed
-// by its self-length-prefixed data - confirmed live this is wire type 40
-// for every fastpath call this driver makes that returns a "new object"
-// (informix.ifx_lo_col_sbinfo's resolved spec, informix.ifx_lo_create's
-// new locator), both with empty ExtendedOwner/ExtendedTypeName in every
-// capture so far. Doesn't assume type==40 or empty owner/typeName -
-// reads and returns them generically (a caller that cares can validate),
-// matching this driver's own existing print-what-you-see documentation
-// caveats elsewhere (e.g. SQ_GETROUTINE's dbName echo). NULL (indicator
-// -1) is handled by returning an empty vector rather than misreading a
-// nonexistent length/data field - not confirmed live (no capture so far
-// exercised it), but a defensive read rather than an assumption.
+// One extended-type return value: type, owner, name, indicator, precision,
+// then a length-prefixed payload. A NULL yields an empty vector.
 std::expected<std::vector<std::byte>, Error> readFpRoutineExtendedValue(TcpSocket& sock) {
     auto type = readU16(sock);
     if (!type) return std::unexpected(type.error());
@@ -641,14 +553,8 @@ std::expected<std::vector<std::byte>, Error> readFpRoutineExtendedValue(TcpSocke
     return *data;
 }
 
-// Reads an SQ_FPROUTINE(103) reply shaped as [extended-type return value,
-// then a plain INTEGER return value] - confirmed live this is the shape
-// both informix.ifx_lo_col_sbinfo (the resolved spec, then a status code
-// this driver discards - never observed non-zero) and
-// informix.ifx_lo_create (the new locator, then the fastpath file
-// descriptor - the same INTEGER-return shape receiveFpRoutineIntReturn
-// decodes for informix.ifx_lo_open, precision field also 2560) use, not
-// two unrelated shapes needing their own readers.
+// SQ_FPROUTINE reply with an extended value followed by an INTEGER, as
+// returned by ifx_lo_col_sbinfo (spec, status) and ifx_lo_create (locator, fd).
 std::expected<std::pair<std::vector<std::byte>, std::int32_t>, Error> receiveExtendedPlusIntReply(TcpSocket& sock) {
     auto tag = readU16(sock);
     if (!tag) return std::unexpected(tag.error());
@@ -694,16 +600,8 @@ std::expected<std::pair<std::vector<std::byte>, std::int32_t>, Error> receiveExt
     return std::make_pair(*extended, intValue);
 }
 
-// informix.ifx_lo_create's own ifx_lo_spec parameter needs a starting
-// template - resolved per-column by informix.ifx_lo_col_sbinfo before
-// use (see createSmartLob), not sent to ifx_lo_create directly. Captured
-// byte-for-byte from a real JDBC driver's own such template via a golden
-// protocol trace (jdbc-4.50.10.jar, TRACE=3, routed through a raw TCP
-// proxy - see docs/protocol-notes.md's Smart large objects section).
-// Mostly zero/0xFFFFFFFF ("use default") sentinel bytes; the leading 8
-// bytes ("da da fe ed 00 00 00 00") look like a fixed struct magic/version
-// tag rather than anything session-specific, confirmed identical across
-// every capture regardless of target column or sbspace.
+// Default ifx_lo_spec: "da da fe ed" magic followed by use-default sentinels.
+// ifx_lo_col_sbinfo fills in the column's sbspace before ifx_lo_create sees it.
 constexpr std::array<std::uint8_t, 596> kSmartLobSpecTemplate = {
     0xda, 0xda, 0xfe, 0xed, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01,
     0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00,
@@ -745,35 +643,20 @@ constexpr std::array<std::uint8_t, 596> kSmartLobSpecTemplate = {
     0x00, 0x00, 0x00, 0x00,
 };
 
-// LO_RDWR - the exact mode value confirmed live via the JDBC golden-capture
-// trace for both informix.ifx_lo_open (fetchSmartLob) and
-// informix.ifx_lo_create (createSmartLob); LO_RDONLY is untested and, since
-// the mode value isn't otherwise validated by this driver, not worth an
-// extra live check to swap in for a fetch-only code path.
 constexpr std::int32_t kLoOpenMode = 8;
 
-// SQ_LODATA(97)/LO_WRITE(2): the mirror-image request of fetchSmartLob's own
-// LO_READ - u16(fd) + u32(total byte count) + u16(32000 R_W_BUFSIZE), then
-// the content itself as length-prefixed chunks (u16 length + that many
-// bytes, padded to even - the same shape LO_READ's reply chunks use, just
-// in the request direction), then SQ_EOT. Confirmed live for a single small
-// (26-byte) chunk; larger content is chunked here at a conservative 30000
-// bytes per chunk (safely under the 32000 R_W_BUFSIZE and the u16 length
-// field's own 65535 ceiling) - the multi-chunk case itself is not yet
-// confirmed live (extrapolated from LO_READ's own confirmed multi-chunk
-// reply shape, not independently verified for the write direction).
-//
-// Reply: u16(97) + u16(2) + u32(bytes written) + SQ_EOT, confirmed live -
-// no chunk stream in the reply, unlike LO_READ's.
+// SQ_LODATA / LO_WRITE: u16 fd, u32 total, u16 buffer size, then u16-length
+// chunks padded to even, then SQ_EOT. The reply is the opcode, LO_WRITE, the
+// u32 byte count written, and SQ_EOT.
 std::expected<void, Error> writeLoData(TcpSocket& sock, std::int32_t fd, std::span<const std::byte> content) {
     constexpr std::size_t kMaxChunk = 30000;
 
     ByteWriter req;
     req.u16(opcode::kLoData);
-    req.u16(2); // LO_WRITE
+    req.u16(2);  // LO_WRITE
     req.u16(static_cast<std::uint16_t>(fd));
     req.u32(static_cast<std::uint32_t>(content.size()));
-    req.u16(32000); // R_W_BUFSIZE
+    req.u16(32000);
     std::size_t offset = 0;
     while (offset < content.size()) {
         std::size_t chunkLen = std::min(kMaxChunk, content.size() - offset);
@@ -830,19 +713,14 @@ std::expected<std::vector<std::byte>, Error> SqliConnection::fetchSmartLob(std::
     auto fd = receiveFpRoutineIntReturn(sock_);
     if (!fd) return std::unexpected(fd.error());
 
-    // SQ_LODATA(97)/LO_READ(0): LO_FD is a smallint on the wire (not a full
-    // int, despite arriving from SQ_FPROUTINE as one) - confirmed live and
-    // matches the decompiled reference's own writeSmallInt((short)loFd).
-    // The requested byte count is just an upper bound, not a guess that has
-    // to be right: the server's reply carries the true total in its own
-    // `fileSize` field (confirmed live), so requesting a value comfortably
-    // larger than any real smart LOB is safe.
+    // SQ_LODATA / LO_READ. The descriptor goes out as a smallint. The requested
+    // size is only an upper bound; the reply states the real total.
     ByteWriter loReq;
     loReq.u16(opcode::kLoData);
-    loReq.u16(0); // LO_READ
+    loReq.u16(0);  // LO_READ
     loReq.u16(static_cast<std::uint16_t>(*fd));
     loReq.u32(0x7FFFFFFF);
-    loReq.u16(32000); // R_W_BUFSIZE - the fixed value the golden trace showed
+    loReq.u16(32000);
     loReq.u16(opcode::kEot);
     if (auto r = sock_.writeAll(loReq.view()); !r) return std::unexpected(r.error());
 
@@ -861,13 +739,7 @@ std::expected<std::vector<std::byte>, Error> SqliConnection::fetchSmartLob(std::
             return std::unexpected(Error{ErrorKind::Server,
                 "SQ_LODATA reported a negative size (isamcode " + std::to_string(fileSize) + ")"});
         }
-        // Chunks are simple length-prefixed records (u16 length + that many
-        // bytes, padded to even), read back-to-back until the total the
-        // reply announced has been consumed - no zero-length terminator
-        // chunk the way fetchSimpleLob's SQ_BLOB stream has one (confirmed
-        // live and matches the decompiled reference's receiveLODATA, which
-        // tracks a remaining-byte counter rather than watching for a
-        // sentinel).
+        // No terminator chunk: read until the announced total is consumed.
         std::int64_t remaining = fileSize;
         while (remaining > 0) {
             auto chunkLen = readU16(sock_);
@@ -904,13 +776,6 @@ std::expected<std::vector<std::byte>, Error> SqliConnection::fetchSmartLob(std::
 
 std::expected<std::vector<std::byte>, Error> SqliConnection::createSmartLob(std::string_view tableDotColumn,
                                                                               std::span<const std::byte> content) {
-    // Step 1: resolve a column-specific creation spec. informix.ifx_lo_
-    // col_sbinfo(lvarchar, ifx_lo_spec) takes the target column's
-    // "table.column" name plus a fixed starting template
-    // (kSmartLobSpecTemplate) and returns a resolved spec with the
-    // column's own schema-declared sbspace (and a couple of other fields)
-    // patched in - confirmed live this is what ifx_lo_create actually
-    // needs, not the template directly (see docs/protocol-notes.md).
     auto sbinfoHandle = getRoutineHandle(sock_, "function informix.ifx_lo_col_sbinfo(lvarchar,ifx_lo_spec)");
     if (!sbinfoHandle) return std::unexpected(sbinfoHandle.error());
 
@@ -925,13 +790,8 @@ std::expected<std::vector<std::byte>, Error> SqliConnection::createSmartLob(std:
     if (!sbinfoResult) return std::unexpected(sbinfoResult.error());
     auto& resolvedSpec = sbinfoResult->first;
 
-    // Step 2: create the smart LOB. informix.ifx_lo_create(ifx_lo_spec,
-    // integer, blob) takes the resolved spec, an open mode, and a blank
-    // template locator (an all-zero 72-byte payload - confirmed live this
-    // is what the real driver sends here too, not a real locator; the
-    // parameter exists to satisfy the function's own signature, not to
-    // carry input data), and returns the new locator plus a fastpath file
-    // descriptor for the write that follows.
+    // ifx_lo_create's third argument is a blank locator that only satisfies
+    // the signature.
     auto createHandle = getRoutineHandle(sock_, "function informix.ifx_lo_create( ifx_lo_spec,integer,blob)");
     if (!createHandle) return std::unexpected(createHandle.error());
 
@@ -947,10 +807,6 @@ std::expected<std::vector<std::byte>, Error> SqliConnection::createSmartLob(std:
     if (!created) return std::unexpected(created.error());
     auto& [newLocator, fd] = *created;
 
-    // Step 3: write the content, then close the fastpath file handle -
-    // the locator's own identity is unaffected by either (confirmed live
-    // it's byte-for-byte the same value later bound into the real
-    // INSERT), so newLocator can be returned as-is once these succeed.
     if (auto r = writeLoData(sock_, fd, content); !r) return std::unexpected(r.error());
 
     auto closeHandle = getRoutineHandle(sock_, "function informix.ifx_lo_close(integer)");
@@ -968,15 +824,6 @@ std::expected<std::vector<std::byte>, Error> SqliConnection::createSmartLob(std:
 
 namespace {
 
-// Sends an opcode (with an optional trailing u16 field some opcodes require
-// before the EOT - e.g. SQ_RBWORK's savepoint id) and reads back the generic
-// tagged-record response, tolerating DONE/COST and surfacing ERROR - the
-// shape executeCommand's own reply loop uses minus the DESCRIBE handling,
-// since a transaction-control opcode carries no SQL text and nothing should
-// ever prepare a statement in response to one. Any DESCRIBE or unrecognized
-// tag is treated as a protocol error rather than silently ignored, so a
-// future opcode reusing this helper with a reply shape it doesn't handle
-// yet fails loudly instead of quietly desyncing the stream.
 std::expected<void, Error> sendBareOpcodeAndReadReply(TcpSocket& sock, std::uint16_t op,
                                                         std::optional<std::uint16_t> extraField = std::nullopt) {
     ByteWriter w;
@@ -985,50 +832,7 @@ std::expected<void, Error> sendBareOpcodeAndReadReply(TcpSocket& sock, std::uint
     w.u16(kSqEot);
     if (auto r = sock.writeAll(w.view()); !r) return r;
 
-    std::optional<Error> pendingError;
-    for (;;) {
-        auto tag = readU16(sock);
-        if (!tag) return std::unexpected(tag.error());
-        if (*tag == kSqEot) break;
-
-        switch (*tag) {
-            case opcode::kDone: {
-                if (!readU16(sock)) return std::unexpected(Error{ErrorKind::Transport, "read failed (warnings)"});
-                if (!readU32(sock) || !readU32(sock) || !readU32(sock)) {
-                    return std::unexpected(Error{ErrorKind::Transport, "read failed (done fields)"});
-                }
-                break;
-            }
-            case opcode::kCost: {
-                auto b = sock.readExactN(8);
-                if (!b) return std::unexpected(b.error());
-                break;
-            }
-            case opcode::kError: {
-                auto err = readErrorRecord(sock);
-                if (!err) return std::unexpected(err.error());
-                pendingError = *err;
-                break;
-            }
-            case kSqXactStat: {
-                // Confirmed live: SQ_BEGIN/SQ_CMMTWORK/SQ_RBWORK's reply all
-                // lead with this tag, followed by 3 more u16 fields, the
-                // same shape disconnectOrderly already tolerates around
-                // SQ_EXIT.
-                if (!readU16(sock) || !readU16(sock) || !readU16(sock)) {
-                    return std::unexpected(Error{ErrorKind::Transport, "read failed (xactstat fields)"});
-                }
-                break;
-            }
-            default:
-                return std::unexpected(Error{ErrorKind::Protocol,
-                    "unrecognized tag in transaction-control response (opcode " + std::to_string(op) +
-                    ", tag " + std::to_string(*tag) + ") - see protocol.h"});
-        }
-    }
-
-    if (pendingError) return std::unexpected(*pendingError);
-    return {};
+    return readSimpleReply(sock);
 }
 
 } // namespace
@@ -1042,12 +846,7 @@ std::expected<void, Error> SqliConnection::commitTransaction() {
 }
 
 std::expected<void, Error> SqliConnection::rollbackTransaction() {
-    // SQ_RBWORK carries a trailing u16 savepoint id after the opcode, unlike
-    // SQ_BEGIN/SQ_CMMTWORK - confirmed against the decompiled JDBC
-    // reference's sendRollback(), which writes 20 then 0 before the caller's
-    // later EOT. Without it the server waits for those two bytes forever
-    // instead of replying. 0 means "roll back the whole transaction", not a
-    // named savepoint - this driver doesn't support savepoints yet.
+    // SQ_RBWORK takes a savepoint id; 0 rolls back the whole transaction.
     return sendBareOpcodeAndReadReply(sock_, opcode::kRollbackWork, std::uint16_t{0});
 }
 
@@ -1076,11 +875,8 @@ std::expected<void, Error> SqliConnection::disconnectOrderly() {
     w.u16(kSqExit);
     if (auto r = sock_.writeAll(w.view()); !r) return r;
 
-    // The server sometimes acks with SQ_EXIT/SQ_EOT and sometimes just closes
-    // the socket outright (observed live: depends on prior session activity -
-    // see docs/protocol-notes.md). The real driver tolerates both by simply
-    // swallowing any I/O error while waiting for this reply, so we do too:
-    // a closed connection here is a successful disconnect, not a failure.
+    // The server either acknowledges SQ_EXIT or just closes the socket. Both
+    // count as a clean disconnect.
     auto readU16 = [this]() -> std::expected<std::uint16_t, Error> {
         auto b = sock_.readExactN(2);
         if (!b) return std::unexpected(b.error());
