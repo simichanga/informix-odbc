@@ -1,19 +1,8 @@
--- Type-probe fixture used by tests/integration/test_type_probe.cpp.
+-- Fixture for tests/integration/test_type_probe.cpp, which creates the same
+-- table itself. Kept for running by hand through dbaccess.
 --
--- Kept here as the durable, reproducible source of truth for the table
--- shape and row values that docs/protocol-notes.md's scalar-type section
--- was verified against. The integration test itself recreates this table
--- programmatically (via SqliConnection::executeCommand) rather than
--- shelling out to run this file, so this copy is for humans: to inspect
--- the exact fixture by hand (e.g. via dbaccess) or to recreate it manually
--- against a server the test isn't pointed at.
---
--- Note: the DATE literals below use MM/DD/YYYY, matching dbaccess's default
--- session locale in the Docker image's shell. The C++ integration test uses
--- ISO YYYY-MM-DD instead, since this driver explicitly sends DBDATE=Y4MD-
--- (see docs/protocol-notes.md) rather than inheriting dbaccess's locale -
--- these are two different sessions with two different (and both
--- deliberately fixed) date-parsing conventions, not an inconsistency.
+-- DATE literals here are MM/DD/YYYY for dbaccess's default locale; the
+-- driver pins DBDATE=Y4MD-, so the C++ test uses YYYY-MM-DD.
 
 drop table if exists type_probe;
 

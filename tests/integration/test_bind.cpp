@@ -1,8 +1,5 @@
-// Live integration test for SQ_BIND parameter encoding (sqli/types.h's
-// encodeSmallInt/encodeInteger/encodeBigInt/encodeChar, see
-// driver/bind_encode.cpp for the ODBC-surface mirror). Confirms the full
-// round trip: encode -> SQ_BIND wire bytes -> server storage -> plain
-// SELECT fetch -> decode, for each bind-parameter type currently supported.
+// Binds every supported parameter type, then reads the values back with a
+// plain SELECT and decodes them.
 
 #include "sqli/connection.h"
 #include "sqli/statement.h"
@@ -21,6 +18,18 @@ namespace {
 
 int g_failures = 0;
 
+BindParam makeBind(int ifxType, bool isNull, std::vector<std::byte> data, std::uint16_t precision,
+                   std::optional<std::string> owner = std::nullopt, std::optional<std::string> type = std::nullopt) {
+    BindParam p;
+    p.ifxType = ifxType;
+    p.isNull = isNull;
+    p.data = std::move(data);
+    p.precisionField = precision;
+    p.extendedOwnerName = std::move(owner);
+    p.extendedTypeName = std::move(type);
+    return p;
+}
+
 std::string envOr(const char* name, const std::string& fallback) {
     if (const char* v = std::getenv(name)) return v;
     return fallback;
@@ -35,13 +44,8 @@ void check(const char* label, bool condition) {
     }
 }
 
-// Inserts `literal` into a fresh row's col_decimal (every other column left
-// NULL) and fetches it straight back, on its own connection. Used to
-// exercise DECIMAL's positive and zero exponent-byte shapes live, distinct
-// paths from the general negative case the main round trip below already
-// covers - encodeDecimal's positive/zero branches were previously
-// validated only by decodeDecimal round-tripping its own output, which
-// can't catch "self-consistent bytes the server actually rejects."
+// Binds `literal` into col_decimal and reads it back. Covers the positive and
+// zero exponent forms, which a self round trip can't prove the server accepts.
 [[nodiscard]] bool checkDecimalRoundTrip(const std::string& host, int port, const ConnectParams& params,
                                           const char* literal) {
     auto conn = SqliConnection::connect(host, port, params);
@@ -59,7 +63,7 @@ void check(const char* label, bool condition) {
         std::fprintf(stderr, "prepare insert failed: %s\n", insertStmt.error().message.c_str());
         return false;
     }
-    std::vector<BindParam> params2{BindParam{ifxtype::kDecimal, false, encoded->data, encoded->scale}};
+    std::vector<BindParam> params2{makeBind(ifxtype::kDecimal, false, encoded->data, encoded->scale)};
     if (auto r = insertStmt->execute(params2); !r) {
         std::fprintf(stderr, "execute insert failed: %s\n", r.error().message.c_str());
         return false;
@@ -85,10 +89,8 @@ void check(const char* label, bool condition) {
     auto decoded = decodeDecimal((**row)[0], 10, 2);
     if (auto r = selectStmt->close(); !r) return false;
     if (auto r = selectStmt->release(); !r) return false;
-    // Consume every not-null col_decimal row (including run()'s own,
-    // already-checked row on the first call here) so the next call's
-    // "order by ... desc" pick is unambiguous rather than racing against
-    // whatever earlier literals are still sitting in the table.
+    // Drain all non-NULL rows so the next call's "order by desc" pick is
+    // unambiguous.
     if (auto r = conn->executeCommand("delete from bind_probe where col_decimal is not null"); !r) return false;
     if (auto r = conn->disconnectOrderly(); !r) return false;
     if (!decoded) {
@@ -100,14 +102,7 @@ void check(const char* label, bool condition) {
     return true;
 }
 
-// Live round trip for DATETIME's FRACTION support (col_datetime_frac is
-// YEAR TO FRACTION(5)): encode -> SQ_BIND -> server storage -> plain
-// SELECT -> decode, on its own connection/row so it doesn't interact with
-// run()'s or checkDecimalRoundTrip's rows. Distinct from run()'s plain
-// col_datetime check (YEAR TO SECOND, no fraction) - this exercises the
-// exponent byte's fixed whole-field-pair-count encoding (confirmed live to
-// stay pinned at 7 even though the mantissa carries 10 pairs total once
-// FRACTION is appended) and the odd-digit-count zero-pad convention.
+// DATETIME YEAR TO FRACTION(5) through bind and fetch.
 [[nodiscard]] bool checkDatetimeFractionRoundTrip(const std::string& host, int port, const ConnectParams& params) {
     auto conn = SqliConnection::connect(host, port, params);
     if (!conn) {
@@ -127,7 +122,7 @@ void check(const char* label, bool condition) {
         return false;
     }
     std::vector<BindParam> params2{
-        BindParam{ifxtype::kDatetime, false, *encoded, static_cast<std::uint16_t>(kYearToFraction5)}};
+        makeBind(ifxtype::kDatetime, false, *encoded, static_cast<std::uint16_t>(kYearToFraction5))};
     if (auto r = insertStmt->execute(params2); !r) {
         std::fprintf(stderr, "execute insert failed: %s\n", r.error().message.c_str());
         return false;
@@ -166,25 +161,9 @@ void check(const char* label, bool condition) {
     return true;
 }
 
-// Live round trip for INTERVAL YEAR-MONTH bind encoding (col_interval_ym is
-// YEAR(4) TO MONTH): encode -> SQ_BIND -> server storage -> plain SELECT ->
-// decode, on its own connection/row. Deliberately uses a magnitude that
-// needs un-normalization stripping on the *fetch* side (43 months, i.e. 3
-// years 7 months - the leading YEAR(4) field's high digit-pair is zero), to
-// confirm the server accepts encodeIntervalYearMonth's un-stripped bind
-// encoding (exponent 0xC7, mantissa [00,03,07]) even though a live fetch of
-// the same value normally comes back stripped (exponent 0xC6, mantissa
-// [03,07,00] - see the "INTERVAL YEAR TO MONTH bind encoding" unit test).
-// This is the one thing the unit tests, which only self-round-trip through
-// this driver's own decoder, can't confirm: that the server itself treats
-// the un-stripped form as the same value, not just this driver's inverse
-// function. Called for both +43 and -43 - the negative case combines two
-// behaviors only separately confirmed live elsewhere (the un-stripped
-// exponent above, and DECIMAL's hundred's-complement mechanism, but with
-// DECIMAL's own canonical exponent, not this un-stripped one) - this
-// project's INTERVAL work has hit three bugs so far each only caught by
-// testing the specific shape, not reasoning from a similar one, so the
-// combination gets its own live check rather than trusting self-round-trip.
+// INTERVAL YEAR(4) TO MONTH through bind and fetch. 43 months needs stripping
+// on fetch, so this checks that the server accepts the unstripped bind form.
+// Run for +43 and -43.
 [[nodiscard]] bool checkIntervalYearMonthRoundTrip(const std::string& host, int port, const ConnectParams& params,
                                                     std::int64_t months) {
     auto conn = SqliConnection::connect(host, port, params);
@@ -204,7 +183,7 @@ void check(const char* label, bool condition) {
         return false;
     }
     std::vector<BindParam> params2{
-        BindParam{ifxtype::kInterval, false, *encoded, static_cast<std::uint16_t>(kYearToMonth4)}};
+        makeBind(ifxtype::kInterval, false, *encoded, static_cast<std::uint16_t>(kYearToMonth4))};
     if (auto r = insertStmt->execute(params2); !r) {
         std::fprintf(stderr, "execute insert failed: %s\n", r.error().message.c_str());
         return false;
@@ -243,16 +222,8 @@ void check(const char* label, bool condition) {
     return true;
 }
 
-// Live round trip for INTERVAL DAY-FRACTION bind encoding (col_interval_df
-// is DAY(4) TO FRACTION(3)) - same un-stripped-bind-form question as
-// checkIntervalYearMonthRoundTrip above: day=5 needs stripping on the fetch
-// side (see the "INTERVAL DAY TO FRACTION bind encoding" unit test's
-// hand-derived byte comparison), so this is the case that actually tests
-// whether the server accepts encodeIntervalDayFraction's un-stripped form.
-// Called for both a positive and a negative `value` - see
-// checkIntervalYearMonthRoundTrip's doc comment for why the negative case
-// (unstripped exponent + hundred's-complement combined) needs its own live
-// check rather than trusting unit-test self-round-trip.
+// INTERVAL DAY(4) TO FRACTION(3) through bind and fetch, positive and
+// negative, with a value that strips on fetch.
 [[nodiscard]] bool checkIntervalDayFractionRoundTrip(const std::string& host, int port, const ConnectParams& params,
                                                       const IntervalDayFractionValue& value) {
     auto conn = SqliConnection::connect(host, port, params);
@@ -272,7 +243,7 @@ void check(const char* label, bool condition) {
         return false;
     }
     std::vector<BindParam> params2{
-        BindParam{ifxtype::kInterval, false, *encoded, static_cast<std::uint16_t>(kDayToFraction3)}};
+        makeBind(ifxtype::kInterval, false, *encoded, static_cast<std::uint16_t>(kDayToFraction3))};
     if (auto r = insertStmt->execute(params2); !r) {
         std::fprintf(stderr, "execute insert failed: %s\n", r.error().message.c_str());
         return false;
@@ -314,12 +285,7 @@ void check(const char* label, bool condition) {
     return true;
 }
 
-// Confirms SQ_BIND's NULL path: binds a NULL indicator (-1) into every
-// non-char column with the column's real ifxType attached (mirroring the
-// fix in driver/statement.cpp's buildBindParams, which used to leave
-// ifxType defaulted to 0/kChar for every NULL regardless of the target
-// column). Runs on its own connection/table row so it doesn't interact
-// with run()'s or checkDecimalRoundTrip's rows.
+// Binds NULL into every non-character column with the column's real type.
 [[nodiscard]] bool checkNullBind(const std::string& host, int port, const ConnectParams& params) {
     auto conn = SqliConnection::connect(host, port, params);
     if (!conn) {
@@ -333,17 +299,13 @@ void check(const char* label, bool condition) {
         std::fprintf(stderr, "prepare insert failed: %s\n", insertStmt.error().message.c_str());
         return false;
     }
-    // BOOLEAN's NULL bind still needs the extended owner/name fields
-    // (confirmed live that omitting them hangs the connection, same as a
-    // non-NULL BOOLEAN bind - see BindParam's doc comment and
-    // driver/statement.cpp's buildBindParams NULL branch, which has the
-    // same special case for the ODBC-surface path).
+    // BOOLEAN needs owner and name even when NULL.
     std::vector<BindParam> params2{
-        BindParam{ifxtype::kSmallInt, true, {}, 0}, BindParam{ifxtype::kInteger, true, {}, 0},
-        BindParam{ifxtype::kBigInt, true, {}, 0},   BindParam{ifxtype::kDate, true, {}, 0},
-        BindParam{ifxtype::kDecimal, true, {}, 0},  BindParam{ifxtype::kDatetime, true, {}, 0},
-        BindParam{ifxtype::kFloat, true, {}, 0},    BindParam{ifxtype::kSmallFloat, true, {}, 0},
-        BindParam{ifxtype::kBooleanBindType, true, {}, 0, std::string("informix"), std::string("boolean")}};
+        makeBind(ifxtype::kSmallInt, true, {}, 0), makeBind(ifxtype::kInteger, true, {}, 0),
+        makeBind(ifxtype::kBigInt, true, {}, 0),   makeBind(ifxtype::kDate, true, {}, 0),
+        makeBind(ifxtype::kDecimal, true, {}, 0),  makeBind(ifxtype::kDatetime, true, {}, 0),
+        makeBind(ifxtype::kFloat, true, {}, 0),    makeBind(ifxtype::kSmallFloat, true, {}, 0),
+        makeBind(ifxtype::kBooleanBindType, true, {}, 0, std::string("informix"), std::string("boolean"))};
     if (auto r = insertStmt->execute(params2); !r) {
         std::fprintf(stderr, "execute insert failed: %s\n", r.error().message.c_str());
         return false;
@@ -400,27 +362,13 @@ void check(const char* label, bool condition) {
     return true;
 }
 
-// A simple LOB (BYTE/TEXT) descriptor's NULL sentinel, mirrored from
-// tools/ifx_probe/main.cpp's isSimpleLobNull - see sqli/types.h's
-// kSimpleLobDescriptorSize doc comment for how this was confirmed live.
 bool isSimpleLobNull(std::span<const std::byte> descriptor) {
     return std::to_integer<unsigned>(descriptor[38]) == 0 && std::to_integer<unsigned>(descriptor[39]) == 1;
 }
 
-// Live round trip for simple LOB (BYTE/TEXT) SQ_BIND - see
-// sqli::encodeSimpleLobPlaceholder's doc comment and
-// SqliConnection::fetchSimpleLob for what's being exercised. Three inserts,
-// each independently significant during development: a small (<1024 byte,
-// single-chunk, odd-length) TEXT value; a NULL TEXT value bound ahead of
-// another parameter (the same desync-prone ordering checkNullBind already
-// exercises for other types - a NULL simple-LOB param needs no content
-// stream at all, per the decompiled reference's sendBlob(), unlike every
-// other NULL-able type here which still writes a 0 precisionField); and a
-// 5000-byte BYTE value forcing the client-side chunking loop
-// (writeBindBlock) to emit more than one SQ_BLOB chunk. All three, plus
-// the missing SQ_BBIND(41) header this driver's first attempt omitted
-// entirely (causing a live tag-56/SQ_EXIT connection drop), are documented
-// in docs/protocol-notes.md's Simple LOB section.
+// BYTE/TEXT through bind and fetch: a small odd-length TEXT, a NULL TEXT
+// ahead of another parameter, and a 5000-byte BYTE that spans several
+// SQ_BLOB chunks.
 [[nodiscard]] bool checkSimpleLobBind(const std::string& host, int port, const ConnectParams& params) {
     auto conn = SqliConnection::connect(host, port, params);
     if (!conn) {
@@ -460,7 +408,7 @@ bool isSimpleLobNull(std::span<const std::byte> descriptor) {
         nullTextParam.ifxType = ifxtype::kText;
         nullTextParam.isNull = true;
         std::vector<BindParam> params2{nullTextParam,
-                                        BindParam{ifxtype::kInteger, false, encodeInteger(424242), kIntegerBindPrecision}};
+                                        makeBind(ifxtype::kInteger, false, encodeInteger(424242), kIntegerBindPrecision)};
         if (auto r = insertStmt->execute(params2); !r) {
             std::fprintf(stderr, "execute insert(null text) failed: %s\n", r.error().message.c_str());
             return false;
@@ -587,11 +535,7 @@ bool isSimpleLobNull(std::span<const std::byte> descriptor) {
         return false;
     }
 
-    // Named explicitly, not the unqualified "values (...)" form, so this
-    // insert stays a fixed 12-column shape even though bind_probe has since
-    // grown col_interval_ym/col_interval_df (left NULL here - see
-    // checkIntervalYearMonthRoundTrip/checkIntervalDayFractionRoundTrip for
-    // those).
+    // Explicit column list; the interval columns stay NULL here.
     auto insertStmt = SqliStatement::prepare(
         *conn, "insert into bind_probe (col_smallint, col_integer, col_bigint, col_char, col_varchar, col_date,"
                " col_decimal, col_datetime, col_float, col_smallfloat, col_boolean, col_datetime_frac)"
@@ -601,10 +545,7 @@ bool isSimpleLobNull(std::span<const std::byte> descriptor) {
         return false;
     }
 
-    // Deliberately odd byte length (7): exercises writeBindBlock's
-    // even-alignment pad path, which the prior "hello bind" (10 bytes,
-    // even) value never touched - this protocol's own history is full of
-    // odd-length bugs masked until a differently-shaped value hit them.
+    // Odd length on purpose, to exercise the pad byte.
     std::string_view charValue = "hi bind";
     std::string_view varcharValue = "varchar!";
     std::int32_t dateUnixDays = 10957; // 2000-01-01
@@ -621,24 +562,24 @@ bool isSimpleLobNull(std::span<const std::byte> descriptor) {
         return false;
     }
     std::vector<BindParam> params2;
-    params2.push_back(BindParam{ifxtype::kSmallInt, false, encodeSmallInt(-12345), kSmallIntBindPrecision});
-    params2.push_back(BindParam{ifxtype::kInteger, false, encodeInteger(1234567890), kIntegerBindPrecision});
+    params2.push_back(makeBind(ifxtype::kSmallInt, false, encodeSmallInt(-12345), kSmallIntBindPrecision));
+    params2.push_back(makeBind(ifxtype::kInteger, false, encodeInteger(1234567890), kIntegerBindPrecision));
     params2.push_back(
-        BindParam{ifxtype::kBigInt, false, encodeBigInt(123456789012345), kBigIntBindPrecision});
-    params2.push_back(BindParam{ifxtype::kChar, false, encodeChar(charValue),
-                                 static_cast<std::uint16_t>(charValue.size())});
-    params2.push_back(BindParam{ifxtype::kVarchar, false, encodeChar(varcharValue),
-                                 static_cast<std::uint16_t>(varcharValue.size())});
-    params2.push_back(BindParam{ifxtype::kDate, false, encodeDateUnixDays(dateUnixDays), 4});
-    params2.push_back(BindParam{ifxtype::kDecimal, false, decimalEncoded->data, decimalEncoded->scale});
-    params2.push_back(BindParam{ifxtype::kDatetime, false, *datetimeEncoded,
-                                 static_cast<std::uint16_t>(kYearToSecond)});
-    params2.push_back(BindParam{ifxtype::kFloat, false, encodeFloat(3.14159), kFloatBindPrecision});
-    params2.push_back(BindParam{ifxtype::kSmallFloat, false, encodeSmallFloat(2.5f), kSmallFloatBindPrecision});
-    params2.push_back(BindParam{ifxtype::kBooleanBindType, false, encodeBoolean(true), kBooleanBindPrecision,
-                                 std::string("informix"), std::string("boolean")});
+        makeBind(ifxtype::kBigInt, false, encodeBigInt(123456789012345), kBigIntBindPrecision));
+    params2.push_back(makeBind(ifxtype::kChar, false, encodeChar(charValue),
+                                 static_cast<std::uint16_t>(charValue.size())));
+    params2.push_back(makeBind(ifxtype::kVarchar, false, encodeChar(varcharValue),
+                                 static_cast<std::uint16_t>(varcharValue.size())));
+    params2.push_back(makeBind(ifxtype::kDate, false, encodeDateUnixDays(dateUnixDays), 4));
+    params2.push_back(makeBind(ifxtype::kDecimal, false, decimalEncoded->data, decimalEncoded->scale));
+    params2.push_back(makeBind(ifxtype::kDatetime, false, *datetimeEncoded,
+                                 static_cast<std::uint16_t>(kYearToSecond)));
+    params2.push_back(makeBind(ifxtype::kFloat, false, encodeFloat(3.14159), kFloatBindPrecision));
+    params2.push_back(makeBind(ifxtype::kSmallFloat, false, encodeSmallFloat(2.5f), kSmallFloatBindPrecision));
+    params2.push_back(makeBind(ifxtype::kBooleanBindType, false, encodeBoolean(true), kBooleanBindPrecision,
+                                 std::string("informix"), std::string("boolean")));
     // col_datetime_frac isn't exercised here - see checkDatetimeFractionRoundTrip.
-    params2.push_back(BindParam{ifxtype::kDatetime, true, {}, 0});
+    params2.push_back(makeBind(ifxtype::kDatetime, true, {}, 0));
     if (auto r = insertStmt->execute(params2); !r) {
         std::fprintf(stderr, "execute insert failed: %s\n", r.error().message.c_str());
         return false;
@@ -688,9 +629,7 @@ bool isSimpleLobNull(std::span<const std::byte> descriptor) {
     check("bound SMALLINT round-trips", smallintVal->has_value() && **smallintVal == -12345);
     check("bound INTEGER round-trips", integerVal->has_value() && **integerVal == 1234567890);
     check("bound BIGINT round-trips", bigintVal->has_value() && **bigintVal == 123456789012345);
-    // CHAR(20) is space-padded to the declared width on the wire (see
-    // decodeChar's doc comment) - compute the expected padded form instead
-    // of hand-counting trailing spaces.
+    // CHAR(20) comes back space-padded.
     std::string expectedChar = std::string(charValue) + std::string(20 - charValue.size(), ' ');
     check("bound CHAR round-trips (odd byte length)", charVal->has_value() && **charVal == expectedChar);
     check("bound VARCHAR round-trips", varcharVal->has_value() && **varcharVal == "varchar!");
@@ -708,8 +647,6 @@ bool isSimpleLobNull(std::span<const std::byte> descriptor) {
     if (auto r = selectStmt->release(); !r) return false;
     if (auto r = conn->disconnectOrderly(); !r) return false;
 
-    // bind_probe is dropped by main() after the standalone DECIMAL checks
-    // below, which reuse this same table.
     return true;
 }
 
@@ -733,11 +670,6 @@ int main() {
         return 1;
     }
 
-    // DECIMAL's positive and zero exponent-byte shapes are structurally
-    // different from the negative case run() just exercised (sign bit set
-    // vs. clear vs. the hardcoded 0x80 zero special case) - check them
-    // live too rather than trusting the unit tests' decodeDecimal
-    // round-trip, which can't catch bytes the server itself rejects.
     if (!checkDecimalRoundTrip(host, port, params, "12345.67")) {
         std::printf("\nbind integration test FAILED to complete (see error above)\n");
         return 1;

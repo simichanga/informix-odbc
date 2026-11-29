@@ -21,11 +21,8 @@ std::vector<std::byte> fromHex(std::string_view hex) {
     return out;
 }
 
-// The process-info block (tag 107) embeds the live PID, which naturally
-// differs between the frozen capture and this test run. Zero those 4 bytes
-// in-place (identified by the fixed "tag 107 + reserved u32(0)" prefix that
-// immediately precedes them) so the rest of the encoding can still be
-// compared byte-for-byte.
+// The process-info block (tag 107) embeds the PID; zero it so the rest can be
+// compared byte for byte.
 void zeroPidField(std::vector<std::byte>& buf) {
     const std::byte marker[] = {std::byte{0x00}, std::byte{0x6b}, std::byte{0x00},
                                  std::byte{0x00}, std::byte{0x00}, std::byte{0x00}};
@@ -36,10 +33,7 @@ void zeroPidField(std::vector<std::byte>& buf) {
     std::fill_n(pidStart, 4, std::byte{0});
 }
 
-// Frozen regression fixture: the exact connect-request bytes our own encoder
-// produced and sent to a live Informix server (IDS 14.10) during Phase 1
-// development, captured via tests/fixtures/probe_db_select_and_exit.txt. The
-// server accepted this request and completed the handshake successfully.
+// A connect request this encoder produced that IDS 14.10 accepted.
 constexpr std::string_view kCapturedRequestHex =
         "014f013c0000006400650000003d0006494545454d00006c73716c6578656300"
         "000000000006302e312e3000000d4946584f444243233030303000000573716c"
@@ -55,8 +49,6 @@ constexpr std::string_view kCapturedRequestHex =
 
 } // namespace
 
-// Guards against accidental changes to the wire encoding (the live PID field
-// is masked out since it's inherently non-reproducible).
 TEST_CASE("encodeConnectRequest matches the known-good live capture") {
     ifxsqli::ConnectParams params;
     params.username = "informix";

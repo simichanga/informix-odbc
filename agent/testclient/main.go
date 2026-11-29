@@ -1,12 +1,6 @@
-// testclient is a minimal Go program standing in for BOP's eventual usage:
-// it spawns ifx-agent as a subprocess, connects to it over gRPC, and either
-// runs one ad hoc query (-sql) or a bind-parameter round-trip fidelity
-// check (-params-demo) against a live Informix server. It exists to prove
-// the whole subprocess+gRPC mechanism end-to-end (process lifecycle, wire
-// transport, sqli-layer wiring, and - for -params-demo - that a value
-// bound through Param and a value read back through Cell actually agree)
-// - see agent/ifx_agent.proto's file header and STATUS.md for the
-// rationale.
+// testclient spawns ifx-agent, connects over gRPC, and runs either one query
+// (-sql) or the end-to-end checks (-params-demo) against a live server. Each
+// check compares what was written with what is read back.
 package main
 
 import (
@@ -28,8 +22,7 @@ import (
 	pb "ifxagent/testclient/pb"
 )
 
-// ODBC SQL_* type constants (sql.h/sqlext.h) - ifx_agent.proto's
-// Cell.sql_type/Param.parameter_type share this constant space.
+// ODBC SQL_* codes, as used by Cell.sql_type and Param.parameter_type.
 const (
 	sqlSmallInt      = 5
 	sqlInteger       = 4
@@ -72,11 +65,8 @@ func main() {
 	if err := cmd.Start(); err != nil {
 		log.Fatalf("start ifx-agent: %v", err)
 	}
-	// waited tracks whether something already consumed the process's exit
-	// (runShutdownDemo does, via cmd.Wait() itself, to confirm the process
-	// exits on its own) - calling cmd.Wait() a second time is an error, so
-	// this deferred cleanup only does the kill-and-wait dance when nothing
-	// else already reaped the process.
+	// waited is set once the process has been reaped (runShutdownDemo does it
+	// itself), so cleanup doesn't Wait twice.
 	waited := false
 	defer func() {
 		if waited {
@@ -163,9 +153,7 @@ func main() {
 	log.Println("disconnected")
 }
 
-// executeQuery runs one ExecuteQuery RPC to completion and collects its
-// three event kinds into plain return values - shared by both the ad hoc
-// -sql path and runParamsDemo's CREATE/INSERT/SELECT/DROP sequence.
+// executeQuery runs one ExecuteQuery and collects its events.
 func executeQuery(ctx context.Context, client pb.IfxAgentClient, connID, sqlText string,
 	params []*pb.Param) ([]string, [][]*pb.Cell, uint32, error) {
 	stream, err := client.ExecuteQuery(ctx, &pb.ExecuteQueryRequest{ConnectionId: connID, Sql: sqlText, Params: params})
@@ -219,16 +207,11 @@ func nullParam(sqlType int32) *pb.Param {
 	return &pb.Param{IsNull: true, ParameterType: sqlType}
 }
 
-// runParamsDemo proves the shared Value representation actually round-trips:
-// it creates a scratch table covering INTEGER/VARCHAR/DECIMAL/DATE/
-// TIMESTAMP plus a NULL, inserts one row via bound Params, reads it back,
-// and checks every value against what was written - a fidelity check, not
-// just a "did it compile" smoke test (see STATUS.md for why the equivalent
-// check on the read-only slice caught a real Done.row_count bug that a
-// mere compile-and-run pass had missed).
+// runParamsDemo writes one row of INTEGER, VARCHAR, DECIMAL, DATE, TIMESTAMP
+// and a NULL through Params, reads it back, and compares every value.
 func runParamsDemo(ctx context.Context, client pb.IfxAgentClient, connID string) error {
 	drop := func() { _, _, _, _ = executeQuery(ctx, client, connID, "drop table agent_bind_probe", nil) }
-	_, _, _, _ = executeQuery(ctx, client, connID, "drop table agent_bind_probe", nil) // in case a prior run left it behind
+	_, _, _, _ = executeQuery(ctx, client, connID, "drop table agent_bind_probe", nil)  // left over from a failed run
 
 	if _, _, _, err := executeQuery(ctx, client, connID,
 		`create table agent_bind_probe (
@@ -240,12 +223,7 @@ func runParamsDemo(ctx context.Context, client pb.IfxAgentClient, connID string)
 	}
 	defer drop()
 
-	// dbl/rl use binary-exact values (2.5/3.5, not e.g. 3.14) deliberately:
-	// formatCellAsText's "%.17g" is guaranteed to round-trip the same
-	// double/float bit pattern, but not necessarily reproduce the original
-	// *text* verbatim for a value that isn't exactly representable in
-	// binary - this check compares text, so it needs a value where those
-	// two things coincide.
+	// The comparison is textual, so use values that are exact in binary.
 	params := []*pb.Param{
 		textParam(sqlInteger, "42"),
 		textParam(sqlVarchar, "hello world"),
@@ -254,7 +232,7 @@ func runParamsDemo(ctx context.Context, client pb.IfxAgentClient, connID string)
 		textParam(sqlTypeTimestamp, "2024-06-15 13:45:52"),
 		nullParam(sqlVarchar),
 		textParam(sqlSmallInt, "1234"),
-		textParam(sqlBigInt, "5000000000"), // past int32 range - exercises SQLBIGINT specifically
+		textParam(sqlBigInt, "5000000000"),  // past int32
 		textParam(sqlDouble, "3.5"),
 		textParam(sqlReal, "2.5"),
 		textParam(sqlBit, "1"),
@@ -281,10 +259,7 @@ func runParamsDemo(ctx context.Context, client pb.IfxAgentClient, connID string)
 		return fmt.Errorf("select returned %d column(s), want 11", len(row))
 	}
 
-	// Column 5 (notes) is the deliberate NULL, checked separately below;
-	// every other column has an expected non-NULL text value, indexed by
-	// its actual row position (not a contiguous 0..N run) since the NULL
-	// column sits in the middle.
+	// Column 5 is the NULL, checked separately.
 	type wantCol struct {
 		idx  int
 		text string
@@ -313,11 +288,8 @@ func runParamsDemo(ctx context.Context, client pb.IfxAgentClient, connID string)
 	log.Println("params-demo: all 11 bound values round-tripped correctly " +
 		"(smallint/int/bigint/double/real/text/decimal/date/timestamp/boolean/NULL)")
 
-	// The claim that actually matters for BOP (backup reads a row, restore
-	// writes it back) is that a *fetched* Cell can be echoed verbatim into
-	// a Param - not just that hand-authored text matches on read. Prove
-	// that specifically: build Params directly from row's Cells (no
-	// re-authoring), insert a second row, and check it the same way.
+	// What a restore does: echo fetched Cells straight back as Params into a
+	// second row and check it the same way.
 	echoParams := make([]*pb.Param, len(row))
 	for i, cell := range row {
 		echoParams[i] = cellToParam(cell)
@@ -346,21 +318,13 @@ func runParamsDemo(ctx context.Context, client pb.IfxAgentClient, connID string)
 	return nil
 }
 
-// cellToParam builds a Param directly from a fetched Cell with no
-// reinterpretation - the operation BOP's backup->restore actually performs
-// (read a value, write it back), as opposed to authoring a fresh Param from
-// a hand-written text literal the way textParam does.
+// cellToParam turns a fetched Cell into a Param unchanged.
 func cellToParam(cell *pb.Cell) *pb.Param {
 	return &pb.Param{IsNull: cell.GetIsNull(), ParameterType: cell.GetSqlType(), Value: cell.GetValue()}
 }
 
-// runLobDemo proves two things ExecuteQuery's bind-parameter support
-// documents but runParamsDemo doesn't touch: a simple LOB (BYTE) bind+read
-// round-trips real byte content (not just scalars), and a smart LOB
-// (BLOB) bind target is correctly rejected as UNIMPLEMENTED rather than
-// silently mis-encoded as a simple LOB (the ambiguity both share
-// SQL_LONGVARBINARY as their parameter_type - see ifx_agent.proto's Value
-// comment).
+// runLobDemo round-trips BYTE, TEXT and BLOB content, including NULLs,
+// multi-chunk writes, echoed Cells and sbspace resolution.
 func runLobDemo(ctx context.Context, client pb.IfxAgentClient, connID string) error {
 	const sqlLongVarBinary = -4
 
@@ -407,12 +371,7 @@ func runLobDemo(ctx context.Context, client pb.IfxAgentClient, connID string) er
 	}
 	log.Println("lob-demo: simple LOB (BYTE) 5000-byte bind+read round-tripped byte-exact")
 
-	// TEXT (SQL_LONGVARCHAR) specifically: a real bug lived here until
-	// caught by this exact check - fillCell reads TEXT into bytes_value,
-	// but the first encodeParam only accepted bytes_value for
-	// SQL_LONGVARBINARY, so a fetched TEXT Cell echoed verbatim into a
-	// Param was rejected outright. Covering only BYTE above wouldn't have
-	// caught it (BYTE's read/write pairing was never broken).
+	// A fetched TEXT Cell must echo back as a Param too.
 	dropText := func() { _, _, _, _ = executeQuery(ctx, client, connID, "drop table agent_text_lob_probe", nil) }
 	_, _, _, _ = executeQuery(ctx, client, connID, "drop table agent_text_lob_probe", nil)
 	if _, _, _, err := executeQuery(ctx, client, connID,
@@ -449,8 +408,7 @@ func runLobDemo(ctx context.Context, client pb.IfxAgentClient, connID string) er
 		return fmt.Errorf("TEXT LOB column: sql_type=%d, want SQL_LONGVARCHAR(%d)", textCell.GetSqlType(), sqlLongVarChar)
 	}
 
-	// The actual regression check: echo the fetched Cell verbatim, exactly
-	// as runParamsDemo does for scalars.
+	// Echo the fetched Cell back unchanged.
 	if _, _, doneRowCount, err := executeQuery(ctx, client, connID,
 		"insert into agent_text_lob_probe values (?, ?)",
 		[]*pb.Param{textParam(sqlInteger, "2"), cellToParam(textCell)}); err != nil {
@@ -481,10 +439,7 @@ func runLobDemo(ctx context.Context, client pb.IfxAgentClient, connID string) er
 	}
 	defer dropSmart()
 
-	// 70000 bytes specifically to exercise createSmartLob's multi-chunk
-	// LO_WRITE framing (30000-byte chunks - see sqli/connection.cpp), not
-	// just a single-chunk value every earlier smart-LOB test happened to
-	// use before that was caught as a real gap in an earlier pass.
+	// 70000 bytes spans several 30000-byte LO_WRITE chunks.
 	blobPayload := make([]byte, 70000)
 	for i := range blobPayload {
 		blobPayload[i] = byte(i % 251)
@@ -500,8 +455,6 @@ func runLobDemo(ctx context.Context, client pb.IfxAgentClient, connID string) er
 	} else if doneRowCount != 1 {
 		return fmt.Errorf("smart LOB insert reported row_count=%d, want 1", doneRowCount)
 	}
-	// A NULL smart LOB bind, in the same statement shape a real restore
-	// batch would use (some rows have LOB content, some don't).
 	nullBlobParam := &pb.Param{IsNull: true, ParameterType: sqlLongVarBinary}
 	nullClobParam := &pb.Param{IsNull: true, ParameterType: sqlLongVarChar}
 	if _, _, doneRowCount, err := executeQuery(ctx, client, connID,
@@ -541,7 +494,6 @@ func runLobDemo(ctx context.Context, client pb.IfxAgentClient, connID string) er
 	log.Println("lob-demo: smart LOB (BLOB 70000-byte multi-chunk + CLOB) bind+read round-tripped byte-exact, " +
 		"NULL smart LOB bind round-tripped correctly")
 
-	// Verbatim echo, same standard as the scalar and TEXT-LOB checks above.
 	echoParams := []*pb.Param{textParam(sqlInteger, "3"), cellToParam(blobCell), cellToParam(clobCell)}
 	if _, _, doneRowCount, err := executeQuery(ctx, client, connID,
 		"insert into agent_smart_lob_probe values (?, ?, ?)", echoParams); err != nil {
@@ -567,10 +519,8 @@ func runLobDemo(ctx context.Context, client pb.IfxAgentClient, connID string) er
 	}
 	log.Println("lob-demo: smart LOB Cell->Param verbatim echo (BLOB+CLOB) round-tripped correctly")
 
-	// A statement shape createSmartLob's table-name recovery doesn't
-	// support (not a leading "insert into <table>") must fail loudly
-	// (FAILED_PRECONDITION) rather than silently mis-encode the value as
-	// a simple LOB.
+	// Without a leading "insert into <table>", a smart-LOB bind must fail with
+	// FAILED_PRECONDITION.
 	_, _, _, err = executeQuery(ctx, client, connID,
 		"update agent_smart_lob_probe set b = ? where id = 1", []*pb.Param{blobParam})
 	if err == nil {
@@ -581,16 +531,8 @@ func runLobDemo(ctx context.Context, client pb.IfxAgentClient, connID string) er
 	}
 	log.Printf("lob-demo: smart LOB bind via an unsupported statement shape (UPDATE) correctly rejected: %v", err)
 
-	// The whole point of informix.ifx_lo_col_sbinfo (see sqli/connection.cpp's
-	// createSmartLob and docs/protocol-notes.md) is that createSmartLob
-	// sends one fixed, environment-independent template and lets the server
-	// resolve the column's *actual* sbspace - every smart LOB check above
-	// only exercises a column explicitly declared "put ... in (sbspace1)",
-	// so it can't distinguish "col_sbinfo genuinely resolves per column"
-	// from "sbspace1 happens to be baked into the template and nothing else
-	// was ever tried." Prove the resolution is real by using a column with
-	// NO put clause at all (the server's own configured default sbspace,
-	// a different one - see onstat -d - from sbspace1).
+	// A column with no PUT clause lives in the server's default sbspace, not
+	// sbspace1, which shows the per-column spec resolution is real.
 	dropSmartDefault := func() { _, _, _, _ = executeQuery(ctx, client, connID, "drop table agent_smart_lob_probe2", nil) }
 	_, _, _, _ = executeQuery(ctx, client, connID, "drop table agent_smart_lob_probe2", nil)
 	if _, _, _, err := executeQuery(ctx, client, connID,
@@ -626,16 +568,8 @@ func runLobDemo(ctx context.Context, client pb.IfxAgentClient, connID string) er
 	return nil
 }
 
-// runTxnDemo proves BeginTransaction/CommitTransaction/RollbackTransaction
-// actually control visibility, not just that the RPCs return success - the
-// same "test the claim, not the compile" standard as the earlier demos.
-// Checking visibility from the *same* connection that ran the transaction
-// wouldn't prove anything (read-your-own-writes holds even inside an open
-// transaction), so this opens a second, independent connection
-// (ConnectionRegistry supports more than one live connection per
-// ifx-agent process - see ifx_agent.proto's Connect comment) and checks
-// from there, mirroring how the ODBC driver's own SQLEndTran verification
-// was done (see STATUS.md).
+// runTxnDemo checks transaction visibility from a second connection, since
+// the first can always see its own writes.
 func runTxnDemo(ctx context.Context, client pb.IfxAgentClient, connID string, connectReq *pb.ConnectRequest) error {
 	connectResp2, err := client.Connect(ctx, connectReq)
 	if err != nil {
@@ -660,15 +594,8 @@ func runTxnDemo(ctx context.Context, client pb.IfxAgentClient, connID string, co
 		return len(rows), nil
 	}
 
-	// Two statements per transaction, not one - a single-statement
-	// transaction can't distinguish "the transaction boundary works" from
-	// "each ExecuteQuery's own prepare->execute->close->release teardown
-	// happens to leave the transaction alone by accident." Two statements
-	// is the smallest case that actually exercises the claim these RPCs
-	// exist for: batching several ExecuteQuery calls into one atomic unit.
+	// Two statements per transaction, so the boundary is actually tested.
 
-	// Rollback case: two inserts, then roll back - a second connection
-	// must see neither row.
 	if _, err := client.BeginTransaction(ctx, &pb.TransactionRequest{ConnectionId: connID}); err != nil {
 		return fmt.Errorf("BeginTransaction (rollback case): %w", err)
 	}
@@ -689,8 +616,6 @@ func runTxnDemo(ctx context.Context, client pb.IfxAgentClient, connID string, co
 		}
 	}
 
-	// Commit case: two inserts, then commit - a second connection must
-	// see both rows.
 	if _, err := client.BeginTransaction(ctx, &pb.TransactionRequest{ConnectionId: connID}); err != nil {
 		return fmt.Errorf("BeginTransaction (commit case): %w", err)
 	}
@@ -714,17 +639,8 @@ func runTxnDemo(ctx context.Context, client pb.IfxAgentClient, connID string, co
 	log.Println("txn-demo: a two-statement rollback made both inserts invisible and a two-statement commit made " +
 		"both visible, checked from a second independent connection")
 
-	// Transactions and smart LOB bind were built and proven in separate
-	// passes - neither alone proves the composition a real DR restore
-	// batch actually is (a transactional batch containing LOB columns).
-	// createSmartLob fires its own fastpath ifx_lo_create/LO_WRITE
-	// sequence *during bind*, on the same connection, before the
-	// enclosing INSERT even runs - untested whether a later Rollback
-	// actually undoes that (does the row disappear? does the smart LOB
-	// itself get cleaned up, or does it survive as an orphan the same way
-	// STATUS.md's autocommit-INSERT-failure gap describes?). Check the
-	// row's visibility - the operationally meaningful half of that
-	// question - the same way as above, from a second connection.
+	// A rolled-back batch that includes a BLOB bind (which writes the LOB during
+	// bind) must leave no row behind.
 	dropLobTxn := func() { _, _, _, _ = executeQuery(ctx, client, connID, "drop table agent_txn_lob_probe", nil) }
 	_, _, _, _ = executeQuery(ctx, client, connID, "drop table agent_txn_lob_probe", nil)
 	if _, _, _, err := executeQuery(ctx, client, connID,
@@ -790,15 +706,8 @@ func runTxnDemo(ctx context.Context, client pb.IfxAgentClient, connID string, co
 	return nil
 }
 
-// runFractionalTimestampDemo confirms fractional-second TIMESTAMP bind
-// through this RPC specifically - STATUS.md flagged this as independently
-// confirmed live through the ODBC surface (driver/bind_encode.cpp's
-// SQL_TYPE_TIMESTAMP branch) but not yet through ifx-agent, since
-// runParamsDemo's own TIMESTAMP column/value above is whole-second only
-// (YEAR TO SECOND). Uses a YEAR TO FRACTION(5) column and a 5-digit
-// fraction - Informix DATETIME's finest resolution - so the bound text
-// should round-trip through convert.cpp's formatDatetime byte-exact, not
-// just close.
+// runFractionalTimestampDemo round-trips a YEAR TO FRACTION(5) value
+// exactly.
 func runFractionalTimestampDemo(ctx context.Context, client pb.IfxAgentClient, connID string) error {
 	drop := func() { _, _, _, _ = executeQuery(ctx, client, connID, "drop table agent_frac_ts_probe", nil) }
 	_, _, _, _ = executeQuery(ctx, client, connID, "drop table agent_frac_ts_probe", nil)
@@ -836,18 +745,9 @@ func runFractionalTimestampDemo(ctx context.Context, client pb.IfxAgentClient, c
 	return nil
 }
 
-// runDecimalMatrixDemo exercises encodeDecimal/decodeDecimal (sqli/types.cpp)
-// across precision/scale combinations wider than runParamsDemo's single
-// DECIMAL(10,2)/"123.45" case: Informix's max DECIMAL precision (32 digits),
-// a value exercising the hundreds-complement negative-encoding path at that
-// width, an exact-zero at a nonzero scale (decodeDecimal's own documented
-// special case - canonical zero drops the sign and uses an all-zero
-// mantissa regardless of the literal's sign), and scale 0 (no fractional
-// part, so no trailing "." in the expected text at all). Each literal's
-// fractional digit count matches its column's declared scale exactly -
-// decodeDecimal pads/truncates fracPart to the column's scale, so a
-// mismatched digit count would make this test measure that truncation
-// instead of proving the round trip.
+// runDecimalMatrixDemo round-trips DECIMAL at full precision (32), negative,
+// zero with a nonzero scale, and scale 0. Each literal carries exactly the
+// column's scale so the check measures the round trip, not rounding.
 func runDecimalMatrixDemo(ctx context.Context, client pb.IfxAgentClient, connID string) error {
 	drop := func() { _, _, _, _ = executeQuery(ctx, client, connID, "drop table agent_decimal_matrix_probe", nil) }
 	_, _, _, _ = executeQuery(ctx, client, connID, "drop table agent_decimal_matrix_probe", nil)
@@ -860,9 +760,6 @@ func runDecimalMatrixDemo(ctx context.Context, client pb.IfxAgentClient, connID 
 	}
 	defer drop()
 
-	// Built programmatically, not as hand-typed literals, so the 32-digit
-	// precision/scale combinations are self-evidently the right digit
-	// count rather than easy to miscount by hand.
 	d320Val := strings.Repeat("9", 32)                    // decimal(32,0): 32 nines, no fraction
 	d3216Val := strings.Repeat("1", 16) + "." + strings.Repeat("9", 16) // decimal(32,16): 16+16 digits
 	negWideVal := "-" + strings.Repeat("8", 16) + "." + strings.Repeat("7", 16)
@@ -904,13 +801,8 @@ func runDecimalMatrixDemo(ctx context.Context, client pb.IfxAgentClient, connID 
 	return nil
 }
 
-// runShutdownDemo proves two things about the Shutdown RPC that a trivial
-// "call it and check the process exits" test wouldn't: (1) an in-flight
-// ExecuteQuery racing a concurrent Shutdown call is drained to completion,
-// not cut off mid-stream (the whole point of a graceful shutdown RPC over
-// a spawning parent just killing the process), and (2) the agent process
-// actually exits on its own afterward, so a real caller (BOP) never needs
-// to fall back to a kill.
+// runShutdownDemo checks that Shutdown lets an in-flight query finish and
+// that the process then exits on its own.
 func runShutdownDemo(ctx context.Context, client pb.IfxAgentClient, connID string, cmd *exec.Cmd) error {
 	stream, err := client.ExecuteQuery(ctx, &pb.ExecuteQueryRequest{
 		ConnectionId: connID,
@@ -919,9 +811,7 @@ func runShutdownDemo(ctx context.Context, client pb.IfxAgentClient, connID strin
 	if err != nil {
 		return fmt.Errorf("start in-flight ExecuteQuery: %w", err)
 	}
-	// Receive the first event (column metadata) so Shutdown is raced
-	// against a query that has genuinely started, not one still sitting
-	// in a client-side send buffer.
+	// Wait for the first event so the query is really in flight.
 	if _, err := stream.Recv(); err != nil {
 		return fmt.Errorf("receive columns before racing Shutdown: %w", err)
 	}
@@ -953,12 +843,8 @@ func runShutdownDemo(ctx context.Context, client pb.IfxAgentClient, connID strin
 		return fmt.Errorf("Shutdown RPC: %w", err)
 	}
 
-	// grpc::Server::Shutdown() has already returned inside the agent
-	// process by the time our RPC completed, so main()'s server->Wait()
-	// should unblock and the process should exit on its own - no kill
-	// needed. Give it a few seconds, not cmd.Wait() with no bound, so a
-	// regression (Shutdown wired up but main() never actually exits)
-	// fails this check instead of hanging the test client forever.
+	// The process should exit by itself; a bounded wait turns a hang into a
+	// failure.
 	exitErrCh := make(chan error, 1)
 	go func() { exitErrCh <- cmd.Wait() }()
 	select {
@@ -974,9 +860,7 @@ func runShutdownDemo(ctx context.Context, client pb.IfxAgentClient, connID strin
 	}
 }
 
-// readListeningPort reads ifx-agent's required first stdout line,
-// "LISTENING <port>", and returns the port. See agent/server_main.cpp's
-// doc comment on why this is how the port is discovered.
+// readListeningPort parses the "LISTENING <port>" line the agent prints first.
 func readListeningPort(r io.Reader) (int, error) {
 	scanner := bufio.NewScanner(r)
 	if !scanner.Scan() {

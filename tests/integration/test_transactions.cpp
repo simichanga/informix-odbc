@@ -1,13 +1,5 @@
-// Live integration test for transaction control (SQ_BEGIN/SQ_CMMTWORK/
-// SQ_RBWORK, see sqli/protocol.h and SqliConnection::beginTransaction/
-// commitTransaction/rollbackTransaction). Confirmed live: rollback makes an
-// inserted row invisible even to the same connection, and commit makes it
-// visible from a separate connection.
-//
-// Not registered with the default ctest run (see tests/CMakeLists.txt's
-// IFX_ENABLE_INTEGRATION_TESTS option) since it requires a live server;
-// enable with -DIFX_ENABLE_INTEGRATION_TESTS=ON against the Docker
-// container in docker/docker-compose.yml.
+// Rollback hides a row even from its own connection; commit makes it visible
+// to another one. Requires a live server.
 
 #include "sqli/connection.h"
 #include "sqli/statement.h"
@@ -53,9 +45,7 @@ void check(const char* label, bool condition) {
     if (!row) return std::unexpected(row.error());
     if (!*row) return std::unexpected(Error{ErrorKind::Protocol, "count query returned no row"});
 
-    // count(*) comes back as this server's default DECIMAL, not INTEGER or
-    // BIGINT (9-byte buffer = 1 exponent + 8 mantissa bytes, i.e.
-    // DECIMAL(16,0) - see sqli/types.h's decodeDecimal comment).
+    // count(*) is DECIMAL(16,0) here.
     auto count = decodeDecimal((**row)[0], 16, 0);
     if (!count) return std::unexpected(count.error());
     if (!*count) return std::unexpected(Error{ErrorKind::Protocol, "count column was NULL"});

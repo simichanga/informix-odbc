@@ -1,17 +1,6 @@
-// Live integration test for smart LOB (BLOB/CLOB) create/write/read, at the
-// sqli layer (SqliConnection::createSmartLob/fetchSmartLob, sqli/connection.h).
-// Exists specifically to catch the class of regression this test was added
-// after: an earlier refactor made appendFastPathLocatorParam double-length-
-// prefix its payload, silently breaking fetchSmartLob for every locator
-// (sqlcode -937 "blobrecv" on ifx_lo_open) - every other test in this suite
-// still passed, since none of them touch a smart LOB. See
-// docs/protocol-notes.md's Smart large objects section for the full
-// writeup.
-//
-// Not registered with the default ctest run (see tests/CMakeLists.txt's
-// IFX_ENABLE_INTEGRATION_TESTS option) since it requires a live server;
-// enable with -DIFX_ENABLE_INTEGRATION_TESTS=ON against the Docker
-// container in docker/docker-compose.yml.
+// BLOB/CLOB create, write and read at the sqli layer, read back on both the
+// same and a fresh connection. Requires a live server
+// (-DIFX_ENABLE_INTEGRATION_TESTS=ON).
 
 #include "sqli/connection.h"
 #include "sqli/statement.h"
@@ -49,11 +38,8 @@ std::vector<std::byte> toBytes(const std::string& s) {
     return out;
 }
 
-// Binds `locator` (createSmartLob's own 72-byte return) into a fresh row's
-// smart-LOB column, matching the ordinary-column-bind convention
-// (ExtendedOwner="informix", precisionField=72, data=[4-byte length=72]
-// [the 72 bytes]) - not the fastpath convention createSmartLob/fetchSmartLob
-// use internally (ExtendedOwner="").
+// Binds a locator as an ordinary column value (owner "informix", precision
+// 72), unlike the empty owner fastpath arguments use.
 [[nodiscard]] std::expected<void, Error> insertRow(SqliConnection& conn, const std::string& table,
                                                      const std::string& column, int id,
                                                      std::span<const std::byte> locator, const std::string& extType) {
@@ -140,10 +126,8 @@ std::vector<std::byte> toBytes(const std::string& s) {
         return false;
     }
 
-    // Read back on a SEPARATE, fresh connection - the case that would have
-    // caught the double-length-prefix regression (it broke fetchSmartLob's
-    // ifx_lo_open request encoding unconditionally, not just for
-    // same-connection reads).
+    // Read back on a fresh connection, where a malformed ifx_lo_open request
+    // would show up.
     auto reader = SqliConnection::connect(host, port, params);
     if (!reader) {
         std::fprintf(stderr, "connect (reader) failed: %s\n", reader.error().message.c_str());

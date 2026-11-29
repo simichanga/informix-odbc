@@ -2,12 +2,10 @@ include(FetchContent)
 FetchContent_Declare(
   doctest
   GIT_REPOSITORY https://github.com/doctest/doctest.git
-  GIT_TAG v2.4.12
+  GIT_TAG v2.5.3
   SYSTEM
 )
-set(CMAKE_POLICY_VERSION_MINIMUM 3.5)
 FetchContent_MakeAvailable(doctest)
-unset(CMAKE_POLICY_VERSION_MINIMUM)
 
 # doctest's TEST_CASE macros expand to __COUNTER__, which -Wpedantic flags.
 if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")

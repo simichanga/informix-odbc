@@ -1,12 +1,6 @@
-// Verifies Phase 4 slice 1 (see the plan) through the *real* platform ODBC
-// Driver Manager - not a direct call into our own driver code, which
-// wouldn't prove the DM can load/talk to it. Links against the system's
-// odbc32.lib (Windows) so this goes through the same SQLAllocHandle/
-// SQLDriverConnect path any ODBC application (isql, pyodbc, etc.) uses.
-//
-// Loads the driver directly via the connection string's DRIVER={path}
-// keyword rather than requiring odbcinst.ini/registry registration, so this
-// runs with no admin/install step - just point it at the built .dll/.so.
+// Exercises the driver through the platform Driver Manager, the same path
+// isql or pyodbc take. The driver is loaded with DRIVER={path}, so nothing
+// needs installing.
 
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
@@ -52,13 +46,8 @@ bool execDirect(SQLHDBC dbc, const char* sql) {
     return true;
 }
 
-// Verifies Phase 4 slice 3 (see the plan): native SQL_C_* conversions
-// (SQL_C_SSHORT/SQL_C_SLONG/SQL_C_SBIGINT/SQL_C_DOUBLE, SQL_DATE_STRUCT,
-// SQL_TIMESTAMP_STRUCT) and real SQLRowCount for an UPDATE, all through the
-// real Driver Manager - not just unit-testing driver/convert_native.cpp in
-// isolation. Reuses the same fixture values as
-// tests/integration/test_type_probe.cpp (positive row, negative row, all-
-// NULL row) so the expected values are already independently confirmed live.
+// Native C type conversions and SQLRowCount for an UPDATE, against the same
+// fixture rows as test_type_probe.
 bool runNativeTypeTest(SQLHDBC dbc) {
     bool ok = true;
     ok &= execDirect(dbc, "drop table if exists native_probe");
@@ -171,8 +160,7 @@ bool runNativeTypeTest(SQLHDBC dbc) {
     expectEq("exactly 3 rows fetched", rowNum == 3);
     SQLFreeHandle(SQL_HANDLE_STMT, stmt);
 
-    // SQLRowCount: rows 1 and 2 have a non-NULL col_integer, row 3 doesn't -
-    // exactly 2 rows should be reported as updated.
+    // Rows 1 and 2 have a non-NULL col_integer, so 2 rows update.
     SQLHSTMT updStmt = SQL_NULL_HSTMT;
     if (SQLAllocHandle(SQL_HANDLE_STMT, dbc, &updStmt) == SQL_SUCCESS) {
         const char* upd = "update native_probe set col_integer = col_integer + 1 where col_integer is not null";
@@ -195,11 +183,8 @@ bool runNativeTypeTest(SQLHDBC dbc) {
     return ok;
 }
 
-// Verifies Phase 4 slice 4 (see the plan): a malformed query surfaces a
-// sane, specific SQLSTATE (not just a blanket HY000) via SQLGetDiagRec, and
-// out-of-sequence calls (SQLFetch/SQLExecute with no prior SQLPrepare/
-// SQLExecDirect) return a diagnostic instead of crashing - both through the
-// real Driver Manager.
+// Bad SQL maps to a specific SQLSTATE, and out-of-sequence calls return a
+// diagnostic instead of crashing.
 bool runDiagnosticsTest(SQLHDBC dbc) {
     bool ok = true;
     auto expectEq = [&ok](const char* label, bool cond) {
@@ -281,15 +266,8 @@ bool runDiagnosticsTest(SQLHDBC dbc) {
     return ok;
 }
 
-// Verifies Phase 5's first slice (see the plan): a single bound SQL_INTEGER
-// "?" parameter round-trips through SQ_BIND, for both the DML branch
-// (INSERT, no cursor) and the SELECT branch (cursor-based) of
-// SqliStatement::execute() - proving the wire plumbing on one type before
-// widening to the rest of the MVP scalar types. Also exercises NULL (via
-// SQL_NULL_DATA) and rebinding the same parameter to a new value between
-// executes (proving SQLBindParameter's late-binding semantics - the value
-// is read fresh from ParameterValuePtr at each SQLExecute, not captured at
-// bind time).
+// An INTEGER parameter through both the INSERT (no cursor) and SELECT
+// (cursor) paths, including NULL and rebinding between executes.
 bool runBindParamTest(SQLHDBC dbc) {
     bool ok = true;
     auto expectEq = [&ok](const char* label, bool cond) {
@@ -304,10 +282,7 @@ bool runBindParamTest(SQLHDBC dbc) {
         return false;
     }
 
-    // INSERT with a bound INTEGER parameter (the DML/no-cursor execute()
-    // branch), executed three times with three different bound values -
-    // including a rebind between executes and a NULL - via one prepared
-    // statement handle.
+    // One prepared INSERT executed with three values, one of them NULL.
     SQLHSTMT insStmt = SQL_NULL_HSTMT;
     SQLAllocHandle(SQL_HANDLE_STMT, dbc, &insStmt);
     const char* insSql = "insert into bind_probe (col_integer) values (?)";
@@ -337,9 +312,6 @@ bool runBindParamTest(SQLHDBC dbc) {
 
     SQLFreeHandle(SQL_HANDLE_STMT, insStmt);
 
-    // SELECT with a bound INTEGER parameter in a WHERE clause (the cursor-
-    // based execute() branch), verifying the three rows above round-tripped
-    // correctly.
     SQLHSTMT selStmt = SQL_NULL_HSTMT;
     SQLAllocHandle(SQL_HANDLE_STMT, dbc, &selStmt);
     const char* selSql = "select col_integer from bind_probe where col_integer = ?";
@@ -362,10 +334,7 @@ bool runBindParamTest(SQLHDBC dbc) {
     rc = SQLFetch(selStmt);
     expectEq("exactly one row for col_integer = 42", rc == SQL_NO_DATA);
 
-    // Rebind the same parameter to a different value and re-execute the
-    // same prepared statement - proves SQLBindParameter's late-binding
-    // semantics (a fresh SQ_BIND is sent from the pointer's *current*
-    // value, not whatever it held at bind time).
+    // The value is read at execute time, not at bind time.
     whereValue = -7;
     rc = SQLExecute(selStmt);
     expectEq("SQLExecute(select where col_integer = -7) succeeds after rebind", rc == SQL_SUCCESS);
@@ -375,13 +344,7 @@ bool runBindParamTest(SQLHDBC dbc) {
 
     SQLFreeHandle(SQL_HANDLE_STMT, selStmt);
 
-    // NULL bound ahead of another parameter, through the real ODBC surface
-    // via SQLBindParameter/SQL_NULL_DATA rather than a hand-built
-    // sqli::BindParam - the two driver-layer pieces added alongside the
-    // sqli::writeBindBlock framing fix (buildBindParams' isNull branch,
-    // ifxTypeForParameterType) had no coverage through SQLBindParameter
-    // itself yet; this closes that gap. Also re-proves the framing fix
-    // live at this layer, not just sqli's own integration test.
+    // A NULL ahead of another parameter, bound with SQL_NULL_DATA.
     ok &= execDirect(dbc, "drop table if exists null_order_probe");
     ok &= execDirect(dbc, "create table null_order_probe (col_smallint smallint, col_integer integer)");
     SQLHSTMT nullOrderStmt = SQL_NULL_HSTMT;
@@ -428,17 +391,9 @@ bool runBindParamTest(SQLHDBC dbc) {
     return ok;
 }
 
-// Verifies the smart LOB (BLOB/CLOB) SQLBindParameter surface through the
-// real Driver Manager: SQLNumParams/SQLDescribeParam report the right
-// shape for a "?" targeting a smart-LOB column, and SQLBindParameter with
-// SQL_LONGVARBINARY/SQL_LONGVARCHAR - the same ParameterType a simple LOB
-// (BYTE/TEXT) bind also uses - is correctly routed to
-// SqliConnection::createSmartLob rather than the simple-LOB bind path
-// (driver/statement.cpp's buildBindParams, dispatching on the target
-// column's real paramDescs() type since ODBC itself can't tell the two
-// apart at bind time). Also covers a NULL smart-LOB bind and a
-// same-prepared-statement rebind, mirroring runBindParamTest's own
-// coverage shape for the INTEGER case.
+// BLOB/CLOB parameters: SQLNumParams and SQLDescribeParam report the column
+// type, and LONGVARBINARY/LONGVARCHAR binds go through createSmartLob rather
+// than the BYTE/TEXT path. Also covers NULL and rebinding.
 bool runSmartLobBindTest(SQLHDBC dbc) {
     bool ok = true;
     auto expectEq = [&ok](const char* label, bool cond) {
@@ -491,27 +446,15 @@ bool runSmartLobBindTest(SQLHDBC dbc) {
     expectEq("SQLExecute(insert with smart-LOB bind, id=1) succeeds", rc == SQL_SUCCESS);
     if (rc != SQL_SUCCESS) printDiag(SQL_HANDLE_STMT, insStmt, "insStmt");
 
-    // Rebind to a NULL value and a different id, same prepared statement -
-    // proves the NULL smart-LOB bind path (buildBindParams' isSmartLobTarget
-    // NULL branch) doesn't hang the connection the way an extended-type
-    // bind missing its owner/name fields is known to elsewhere in this
-    // driver (see BindParam's doc comment in sqli/statement.h).
+    // A NULL smart LOB must not hang the connection.
     idVal = 2;
     contentInd = SQL_NULL_DATA;
     rc = SQLExecute(insStmt);
     expectEq("SQLExecute(insert with NULL smart-LOB bind, id=2) succeeds", rc == SQL_SUCCESS);
     if (rc != SQL_SUCCESS) printDiag(SQL_HANDLE_STMT, insStmt, "insStmt");
 
-    // Rebind to a third value and a payload well over writeLoData's 30000-
-    // byte LO_WRITE chunk size (sqli/connection.cpp's kMaxChunk) - every
-    // other smart-LOB write this driver has ever run (sqli's own
-    // integration test, ifx_probe, this test's own id=1/id=2 above) fit in
-    // one chunk, so the multi-chunk request-side framing (several
-    // length-prefixed chunks under one declared total, one trailing EOT)
-    // had never actually executed before this. A non-repeating byte
-    // pattern (not e.g. all 'x') so a chunk-boundary reordering/truncation
-    // bug would show up as a content mismatch rather than being masked by
-    // uniform bytes.
+    // 70000 bytes spans several LO_WRITE chunks. The pattern doesn't repeat, so
+    // a misordered or dropped chunk shows up as a mismatch.
     idVal = 3;
     std::string content3(70000, '\0');
     for (std::size_t k = 0; k < content3.size(); ++k) {
@@ -527,17 +470,14 @@ bool runSmartLobBindTest(SQLHDBC dbc) {
 
     SQLFreeHandle(SQL_HANDLE_STMT, insStmt);
 
-    // Read every row back through an ordinary SQLGetData fetch (the
-    // already-confirmed-live smart-LOB fetch surface, driver/statement.cpp's
-    // writeSmartLobColumnValue) to confirm what buildBindParams actually
-    // wrote is byte-exact, not just "SQLExecute didn't fail".
+    // Read every row back through SQLGetData and compare bytes.
     SQLHSTMT selStmt = SQL_NULL_HSTMT;
     SQLAllocHandle(SQL_HANDLE_STMT, dbc, &selStmt);
     const char* selSql = "select id, b from smart_lob_bind_probe order by id";
     rc = SQLExecDirect(selStmt, reinterpret_cast<SQLCHAR*>(const_cast<char*>(selSql)), SQL_NTS);
     expectEq("select-back after smart-LOB bind inserts succeeds", rc == SQL_SUCCESS);
 
-    static char buf[80000]; // big enough for content3's 70000 bytes in one SQLGetData call
+    static char buf[80000];  // fits content3 in one call
     for (int expectedId = 1; expectedId <= 3; ++expectedId) {
         rc = SQLFetch(selStmt);
         expectEq(("row found for id=" + std::to_string(expectedId)).c_str(), rc == SQL_SUCCESS);
@@ -564,10 +504,7 @@ bool runSmartLobBindTest(SQLHDBC dbc) {
     expectEq("no unexpected 4th row", rc == SQL_NO_DATA);
     SQLFreeHandle(SQL_HANDLE_STMT, selStmt);
 
-    // CLOB column: SQLDescribeParam should report SQL_LONGVARCHAR (not
-    // SQL_LONGVARBINARY) - proves the dispatch consults the *described*
-    // column's own extendedTypeName ("blob" vs "clob"), not just "is this
-    // a smart LOB at all".
+    // A CLOB parameter describes as SQL_LONGVARCHAR.
     SQLHSTMT clobStmt = SQL_NULL_HSTMT;
     SQLAllocHandle(SQL_HANDLE_STMT, dbc, &clobStmt);
     const char* clobInsSql = "insert into smart_lob_bind_probe (id, c) values (?, ?)";
@@ -610,18 +547,9 @@ bool runSmartLobBindTest(SQLHDBC dbc) {
     return ok;
 }
 
-// Verifies the driver-layer transaction wiring added on top of the
-// already-confirmed-live SqliConnection::begin/commit/rollbackTransaction
-// primitives: SQL_ATTR_AUTOCOMMIT actually changing behavior (not just
-// round-tripping, which is all it did before), the lazy SQ_BEGIN
-// driver/statement.cpp's doExecute now issues before the first statement
-// of a manual-commit transaction, and SQLEndTran itself. Also specifically
-// checks what a commit does to an already-open SELECT cursor - Informix
-// SQLI cursors can be closed server-side by a COMMIT unless declared WITH
-// HOLD, which this driver never does, so a stale client-side cursorOpen_
-// flag after a commit would desync the next fetch/close exactly the way
-// this project's other framing bugs have (see docs/protocol-notes.md's
-// Transactions section) - worth knowing rather than assuming either way.
+// Manual commit: autocommit changes behavior, the first statement opens a
+// transaction, and SQLEndTran ends it. Also checks what COMMIT does to an
+// open cursor; the driver never declares WITH HOLD.
 bool runTransactionTest(SQLHENV env, SQLHDBC dbc, const std::string& connStr) {
     bool ok = true;
     auto expectEq = [&ok](const char* label, bool cond) {
@@ -646,12 +574,7 @@ bool runTransactionTest(SQLHENV env, SQLHDBC dbc, const std::string& connStr) {
             SQLFreeHandle(SQL_HANDLE_STMT, stmt);
             return -1;
         }
-        // SQL_C_CHAR, not SQL_C_SBIGINT: count(*) comes back as DECIMAL on
-        // this server (same finding as tests/integration/test_transactions.cpp's
-        // countRows), and DECIMAL -> SQL_C_SBIGINT isn't a conversion this
-        // driver implements (only DECIMAL -> SQL_C_DOUBLE/SQL_C_CHAR are -
-        // see driver/convert_native.cpp's isIntegerFamily gate). SQL_C_CHAR
-        // is the one target type every column type supports.
+        // count(*) is DECIMAL here, which has no SQL_C_SBIGINT conversion.
         char countBuf[32] = {};
         SQLLEN ind = 0;
         SQLBindCol(stmt, 1, SQL_C_CHAR, countBuf, sizeof(countBuf), &ind);
@@ -674,9 +597,7 @@ bool runTransactionTest(SQLHENV env, SQLHDBC dbc, const std::string& connStr) {
     expectEq("SQLEndTran(ROLLBACK) succeeds", rc == SQL_SUCCESS);
     expectEq("rolled-back row is absent on the same connection", countTag(dbc, "rollback-me") == 0);
 
-    // Commit: insert two statements in the same transaction, commit,
-    // confirm visible from a *separate* connection (proves it actually
-    // reached the server, not just this connection's own read-your-writes).
+    // Commit, then check from a second connection.
     ok &= execDirect(dbc, "insert into txn_probe (tag) values ('commit-me')");
     ok &= execDirect(dbc, "insert into txn_probe (tag) values ('commit-me')");
     rc = SQLEndTran(SQL_HANDLE_DBC, dbc, SQL_COMMIT);
@@ -698,12 +619,7 @@ bool runTransactionTest(SQLHENV env, SQLHDBC dbc, const std::string& connStr) {
     }
     SQLFreeHandle(SQL_HANDLE_DBC, dbc2);
 
-    // A commit's effect on an already-open SELECT cursor: prepare+execute
-    // a query that opens a server-side cursor, fetch one row, commit, then
-    // try to fetch again. Whatever happens here (clean SQL_NO_DATA, a
-    // clean error, or a hang under this process's own timeout wrapper)
-    // is worth knowing rather than assumed - this driver never declares
-    // cursors WITH HOLD, so a commit closing them server-side is plausible.
+    // Fetch, commit, fetch again on the same cursor.
     {
         SQLHSTMT stmt = SQL_NULL_HSTMT;
         SQLAllocHandle(SQL_HANDLE_STMT, dbc, &stmt);
@@ -748,16 +664,8 @@ bool runTransactionTest(SQLHENV env, SQLHDBC dbc, const std::string& connStr) {
     expectEq("plain autocommit insert is visible on the same connection with no SQLEndTran",
               countTag(dbc, "plain-autocommit") == 1);
 
-    // SQLDisconnect with an unresolved transaction: on a *dedicated*
-    // connection (dbc's own eventual SQLDisconnect in main() always runs
-    // under autocommit ON by this point, so it would never exercise this
-    // branch) - autocommit off, insert, disconnect with no SQLEndTran at
-    // all, then check from a fresh connection that the row never
-    // committed. This is the one driver/connect.cpp SQLDisconnect branch
-    // added alongside SQLEndTran that nothing above exercises, and it's
-    // exactly the guarantee a BOP restore that dies mid-transaction and
-    // disconnects would depend on: better an aborted restore leaves
-    // nothing applied than half of it silently committed.
+    // Disconnect with an open transaction must roll it back. A restore that dies
+    // mid-batch should leave nothing applied.
     {
         SQLHDBC dbc4 = SQL_NULL_HDBC;
         SQLAllocHandle(SQL_HANDLE_DBC, env, &dbc4);
@@ -795,11 +703,7 @@ bool runTransactionTest(SQLHENV env, SQLHDBC dbc, const std::string& connStr) {
     return ok;
 }
 
-// Verifies SQLTables (driver/catalog.cpp): a synthesized query against
-// systables run through the same prepare/execute/fetch pipeline every
-// other statement uses, not a separate in-memory result-set mechanism -
-// see that file's top comment for the exact scope (plain filtering, not
-// the ODBC catalog/schema "list everything" enumeration modes).
+// SQLTables filters: name, pattern, table type, system tables, catalog.
 bool runCatalogTest(SQLHDBC dbc, const std::string& database) {
     bool ok = true;
     auto expectEq = [&ok](const char* label, bool cond) {
@@ -816,8 +720,7 @@ bool runCatalogTest(SQLHDBC dbc, const std::string& database) {
         return false;
     }
 
-    // One row's shape, in full: TABLE_CAT/TABLE_SCHEM/TABLE_TYPE content,
-    // not just that catalog_probe shows up at all.
+    // Every column of one row.
     {
         SQLHSTMT stmt = SQL_NULL_HSTMT;
         SQLAllocHandle(SQL_HANDLE_STMT, dbc, &stmt);
@@ -860,8 +763,6 @@ bool runCatalogTest(SQLHDBC dbc, const std::string& database) {
         SQLFreeHandle(SQL_HANDLE_STMT, stmt);
     }
 
-    // TableType filter: VIEW only should return catalog_probe_v, not
-    // catalog_probe.
     {
         SQLHSTMT stmt = SQL_NULL_HSTMT;
         SQLAllocHandle(SQL_HANDLE_STMT, dbc, &stmt);
@@ -880,8 +781,6 @@ bool runCatalogTest(SQLHDBC dbc, const std::string& database) {
         SQLFreeHandle(SQL_HANDLE_STMT, stmt);
     }
 
-    // A system table (owner=informix, tabid<=99) is labeled SYSTEM TABLE,
-    // not TABLE.
     {
         SQLHSTMT stmt = SQL_NULL_HSTMT;
         SQLAllocHandle(SQL_HANDLE_STMT, dbc, &stmt);
@@ -896,8 +795,7 @@ bool runCatalogTest(SQLHDBC dbc, const std::string& database) {
         SQLFreeHandle(SQL_HANDLE_STMT, stmt);
     }
 
-    // A CatalogName that doesn't match the connected database returns zero
-    // rows rather than erroring or ignoring the filter.
+    // A foreign catalog returns zero rows.
     {
         SQLHSTMT stmt = SQL_NULL_HSTMT;
         SQLAllocHandle(SQL_HANDLE_STMT, dbc, &stmt);
@@ -910,10 +808,7 @@ bool runCatalogTest(SQLHDBC dbc, const std::string& database) {
         SQLFreeHandle(SQL_HANDLE_STMT, stmt);
     }
 
-    // Catalog reads work the same under manual-commit mode as under
-    // autocommit - they deliberately don't open a transaction of their own
-    // (see driver/catalog.cpp's runCatalogQuery), a state this pipeline
-    // didn't have to account for before SQLEndTran existed.
+    // Catalog reads also work under manual commit.
     {
         SQLRETURN rc = SQLSetConnectAttr(dbc, SQL_ATTR_AUTOCOMMIT, reinterpret_cast<SQLPOINTER>(SQL_AUTOCOMMIT_OFF), 0);
         expectEq("SQLSetConnectAttr(AUTOCOMMIT_OFF) for catalog-under-transaction check succeeds", rc == SQL_SUCCESS);
@@ -935,11 +830,7 @@ bool runCatalogTest(SQLHDBC dbc, const std::string& database) {
     return ok;
 }
 
-// Verifies SQLColumns (driver/catalog.cpp): DATA_TYPE/TYPE_NAME/
-// COLUMN_SIZE/DECIMAL_DIGITS/NULLABLE/IS_NULLABLE per column, derived from
-// syscolumns.coltype/collength - see that file's buildColumnsSql doc
-// comment for the packed-field decoding this relies on (confirmed live
-// separately via isql before this test existed).
+// SQLColumns metadata derived from syscolumns.
 bool runColumnsTest(SQLHDBC dbc, const std::string& database) {
     bool ok = true;
     auto expectEq = [&ok](const char* label, bool cond) {
@@ -980,8 +871,6 @@ bool runColumnsTest(SQLHDBC dbc, const std::string& database) {
         SQLLEN sqlDatetimeSubInd = 0;
     };
 
-    // All four columns, in declared order, checking every field this
-    // driver derives from syscolumns.
     {
         SQLHSTMT stmt = SQL_NULL_HSTMT;
         SQLAllocHandle(SQL_HANDLE_STMT, dbc, &stmt);
@@ -1078,8 +967,6 @@ bool runColumnsTest(SQLHDBC dbc, const std::string& database) {
         SQLFreeHandle(SQL_HANDLE_STMT, stmt);
     }
 
-    // TABLE_CAT/TABLE_SCHEM sanity, and a mismatched CatalogName returning
-    // zero rows, same convention as SQLTables.
     {
         SQLHSTMT stmt = SQL_NULL_HSTMT;
         SQLAllocHandle(SQL_HANDLE_STMT, dbc, &stmt);
@@ -1109,11 +996,8 @@ bool runColumnsTest(SQLHDBC dbc, const std::string& database) {
     return ok;
 }
 
-// Verifies SQLGetTypeInfo (driver/catalog.cpp): SQL_ALL_TYPES returns a row
-// per kTypeMap entry with sane field values, a specific DataType returns
-// exactly the matching rows (including the DATA_TYPE-collision case -
-// INTEGER and SERIAL both report SQL_INTEGER), and a DataType nothing maps
-// to returns zero rows rather than an error.
+// SQLGetTypeInfo: all types, one type (INTEGER and SERIAL share
+// SQL_INTEGER), and a type with no rows.
 bool runTypeInfoTest(SQLHDBC dbc) {
     bool ok = true;
     auto expectEq = [&ok](const char* label, bool cond) {
@@ -1164,9 +1048,7 @@ bool runTypeInfoTest(SQLHDBC dbc) {
         SQLBindCol(stmt, 8, SQL_C_SSHORT, &row.caseSensitive, 0, &row.caseSensitiveInd);
         SQLBindCol(stmt, 10, SQL_C_SSHORT, &row.unsignedAttr, 0, &row.unsignedAttrInd);
         SQLBindCol(stmt, 12, SQL_C_SSHORT, &row.autoUnique, 0, &row.autoUniqueInd);
-        // Columns 16/17, not 14/15 (that's SQLColumns' layout) -
-        // SQLGetTypeInfo's result set has MINIMUM_SCALE/MAXIMUM_SCALE at
-        // 14/15, ahead of SQL_DATA_TYPE/SQL_DATETIME_SUB.
+        // SQL_DATA_TYPE and SQL_DATETIME_SUB are columns 16 and 17 here.
         SQLBindCol(stmt, 16, SQL_C_SSHORT, &row.sqlDataType, 0, &row.sqlDataTypeInd);
         SQLBindCol(stmt, 17, SQL_C_SSHORT, &row.sqlDatetimeSub, 0, &row.sqlDatetimeSubInd);
 
@@ -1222,18 +1104,10 @@ bool runTypeInfoTest(SQLHDBC dbc) {
         expectEq("SQL_ALL_TYPES found a 'varchar' row", foundChar);
         expectEq("SQL_ALL_TYPES found a 'date' row", foundDate);
         expectEq("SQL_ALL_TYPES found a 'datetime' row", foundDatetime);
-        // 16, not the 14 this assertion originally hardcoded: byte/text
-        // (simple LOB) rows were added to kTypeMap in a later commit
-        // without updating this count - a pre-existing staleness bug
-        // unrelated to the smart LOB bind work, caught incidentally while
-        // verifying that work through this same tool.
         expectEq("SQL_ALL_TYPES returned all 16 kTypeMap rows", rowCount == 16);
         SQLFreeHandle(SQL_HANDLE_STMT, stmt);
     }
 
-    // DataType=SQL_INTEGER: exactly the two rows that collide on DATA_TYPE
-    // (integer, serial), ordered by data_type (both are SQL_INTEGER, so no
-    // further ordering guarantee - just check both are present).
     {
         SQLHSTMT stmt = SQL_NULL_HSTMT;
         SQLAllocHandle(SQL_HANDLE_STMT, dbc, &stmt);
@@ -1256,8 +1130,6 @@ bool runTypeInfoTest(SQLHDBC dbc) {
         SQLFreeHandle(SQL_HANDLE_STMT, stmt);
     }
 
-    // A DataType nothing maps to (SQL_WCHAR - no Unicode support yet)
-    // returns zero rows, not an error.
     {
         SQLHSTMT stmt = SQL_NULL_HSTMT;
         SQLAllocHandle(SQL_HANDLE_STMT, dbc, &stmt);
@@ -1373,15 +1245,15 @@ int main(int argc, char** argv) {
         SQLFreeHandle(SQL_HANDLE_STMT, stmt);
     }
 
-    std::printf("--- Phase 4 slice 3: native C-type conversions ---\n");
+    std::printf("--- native C type conversions ---\n");
     bool nativeOk = runNativeTypeTest(dbc);
     std::printf("native-type test: %s\n", nativeOk ? "PASS" : "FAIL");
 
-    std::printf("--- Phase 4 slice 4: diagnostics/SQLSTATE hardening ---\n");
+    std::printf("--- diagnostics and SQLSTATEs ---\n");
     bool diagOk = runDiagnosticsTest(dbc);
     std::printf("diagnostics test: %s\n", diagOk ? "PASS" : "FAIL");
 
-    std::printf("--- Phase 5 slice 1: bind parameters (SQL_INTEGER) ---\n");
+    std::printf("--- INTEGER parameters ---\n");
     bool bindOk = runBindParamTest(dbc);
     std::printf("bind-parameter test: %s\n", bindOk ? "PASS" : "FAIL");
 
@@ -1393,15 +1265,15 @@ int main(int argc, char** argv) {
     bool txnOk = runTransactionTest(env, dbc, connStr);
     std::printf("transaction test: %s\n", txnOk ? "PASS" : "FAIL");
 
-    std::printf("--- Phase 7: SQLTables ---\n");
+    std::printf("--- SQLTables ---\n");
     bool catalogOk = runCatalogTest(dbc, database);
     std::printf("catalog test: %s\n", catalogOk ? "PASS" : "FAIL");
 
-    std::printf("--- Phase 7: SQLColumns ---\n");
+    std::printf("--- SQLColumns ---\n");
     bool columnsOk = runColumnsTest(dbc, database);
     std::printf("columns test: %s\n", columnsOk ? "PASS" : "FAIL");
 
-    std::printf("--- Phase 7: SQLGetTypeInfo ---\n");
+    std::printf("--- SQLGetTypeInfo ---\n");
     bool typeInfoOk = runTypeInfoTest(dbc);
     std::printf("type-info test: %s\n", typeInfoOk ? "PASS" : "FAIL");
 

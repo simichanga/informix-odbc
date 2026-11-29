@@ -1,18 +1,6 @@
-// Live integration test for the Phase 3 scalar type codecs. Unlike
-// tests/sqli/test_types.cpp (which calls the decoders directly on frozen
-// captured bytes and never touches the network), this test exercises the
-// full connect -> DDL/DML -> prepare -> execute -> fetch -> decode path
-// against a real Informix server, per the plan's Phase 3 done-bar ("a
-// live-query integration test hitting a real test table with all MVP
-// types, including NULLs").
-//
-// Not registered with the default `ctest` run (see tests/CMakeLists.txt's
-// IFX_ENABLE_INTEGRATION_TESTS option) since it requires a live server;
-// enable with -DIFX_ENABLE_INTEGRATION_TESTS=ON against the Docker
-// container in docker/docker-compose.yml. The table is created and torn
-// down by this test itself (see fixture.sql in this directory for the
-// same DDL/rows kept as a human-readable reference copy) so the whole
-// thing is reproducible from a clean container with no manual setup step.
+// Creates a table covering every scalar type (fixture.sql is the readable
+// copy), then checks each decoded value, NULLs included, through the full
+// prepare/execute/fetch path. Requires a live server.
 
 #include "sqli/connection.h"
 #include "sqli/statement.h"
@@ -54,10 +42,7 @@ void checkNull(const char* label, bool isNull) {
     }
 }
 
-// Unwraps a decodeXxx() result, reporting a decode-level protocol error as a
-// test failure (rather than throwing, which would abort the whole test on
-// std::expected::value()) and returning nullopt so the caller's checkEq/
-// checkNull calls degrade gracefully to a visible failure instead of a crash.
+// Unwraps a decode result, recording an error as a test failure.
 template <class T>
 std::optional<T> unwrap(const char* label, std::expected<std::optional<T>, Error> r) {
     if (!r) {
@@ -75,9 +60,6 @@ std::optional<T> unwrap(const char* label, std::expected<std::optional<T>, Error
         return false;
     }
 
-    // Best-effort: the table may not exist on a fresh database. Informix
-    // supports DROP TABLE IF EXISTS (confirmed live), so this never needs
-    // to tolerate an error.
     if (auto r = conn->executeCommand("drop table if exists type_probe"); !r) {
         std::fprintf(stderr, "drop table failed: %s\n", r.error().message.c_str());
         return false;

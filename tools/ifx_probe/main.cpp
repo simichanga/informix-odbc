@@ -11,22 +11,12 @@
 
 namespace {
 
-// Simple LOB (BYTE/TEXT) NULL check: confirmed live that a NULL column's
-// 56-byte descriptor is all-zero except a big-endian u16 value of exactly
-// 1 at offset 38 (tb_flags) - a real (non-NULL) value's tb_flags carries
-// other bits set too (e.g. 0x0208, confirmed live for a freshly-loaded,
-// not-yet-fetched TEXT value), so this checks the exact NULL sentinel
-// rather than a single bit.
+// A NULL BYTE/TEXT descriptor is all zero except tb_flags == 1 at offset 38.
 bool isSimpleLobNull(std::span<const std::byte> descriptor) {
     return std::to_integer<unsigned>(descriptor[38]) == 0 && std::to_integer<unsigned>(descriptor[39]) == 1;
 }
 
-// Decodes and prints one column's value using the sqli/types.h codecs,
-// exercising them against whatever the live server actually sends (rather
-// than just the frozen bytes the unit tests use). `conn` is needed for
-// simple-LOB columns, which require a second round trip
-// (SqliConnection::fetchSimpleLob) to get the actual content - every other
-// type decodes purely from `bytes`.
+// Prints one decoded column. BYTE/TEXT need `conn` for the extra round trip.
 void printColumnValue(ifxsqli::SqliConnection& conn, const ifxsqli::ColumnDesc& col, std::span<const std::byte> bytes) {
     using namespace ifxsqli;
     switch (col.ifxType) {
@@ -170,15 +160,7 @@ void printColumnValue(ifxsqli::SqliConnection& conn, const ifxsqli::ColumnDesc& 
             if (!v) { std::printf("<error: %s>", v.error().message.c_str()); return; }
             if (!*v) { std::printf("NULL"); return; }
             const auto& iv = **v;
-            // Prints only the fields the qualifier actually covers, with
-            // whichever of day/hour/minute/second is the leading field
-            // (per `startCode`) printed unpadded and first - a previous
-            // version unconditionally printed "day HH:MM:SS", which used
-            // iv.day (always 0 for non-DAY-anchored qualifiers) as the
-            // leading value and printed spurious trailing fields for any
-            // qualifier narrower than *_TO_SECOND (see
-            // driver/convert.cpp's formatIntervalDayFraction, which has
-            // the same fix and a fuller writeup of the bug).
+            // Only the qualifier's fields, leading one unpadded.
             unsigned endCode = col.encodedLength & 0xF;
             unsigned wholeEnd = std::min(endCode, 10u);
             long long leadingValue = 0;
