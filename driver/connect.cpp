@@ -3,6 +3,7 @@
 #include "driver/error_map.h"
 #include "driver/handles.h"
 
+#include <charconv>
 #include <cstdlib>
 #include <cstring>
 
@@ -23,7 +24,12 @@ SQLRETURN connectWithAttrs(OdbcConnection& conn, const std::map<std::string, std
         postDriverError(conn.diag, "HY000", "connection string must specify HOST and SERVICE (port)");
         return SQL_ERROR;
     }
-    int port = std::atoi(serviceStr.c_str());
+    int port = 0;
+    auto [end, ec] = std::from_chars(serviceStr.data(), serviceStr.data() + serviceStr.size(), port);
+    if (ec != std::errc{} || end != serviceStr.data() + serviceStr.size() || port <= 0 || port > 65535) {
+        postDriverError(conn.diag, "HY000", "SERVICE must be a TCP port number, got \"" + serviceStr + "\"");
+        return SQL_ERROR;
+    }
 
     ifxsqli::ConnectParams params;
     params.serverName = lookupAny(attrs, {"SERVER"}, "informix");

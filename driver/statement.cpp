@@ -80,7 +80,7 @@ SQLULEN columnSizeFor(const ifxsqli::ColumnDesc& col) {
         case kSerial: return 10;
         case kBigInt:
         case kBigSerial: return 19;
-        case kChar: return col.encodedLength;
+        case kChar:
         case kVarchar:
         case kNVarchar: return col.encodedLength;
         case kDecimal: return (col.encodedLength >> 8) & 0xFF;

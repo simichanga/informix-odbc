@@ -579,7 +579,7 @@ std::expected<std::optional<std::int64_t>, Error> decodeIntervalYearMonth(std::s
     if (!*digitsR) return std::nullopt;
     const auto& [sign, digitStr] = **digitsR;
 
-    std::string_view leadingRaw(digitStr.data(), 2 * leadingPairBytes);
+    std::string_view leadingRaw(digitStr.data(), 2 * std::size_t{leadingPairBytes});
     std::string_view leadingStr = trimLeadingField(leadingRaw, leadingWidth);
 
     std::int64_t months;
@@ -589,7 +589,7 @@ std::expected<std::optional<std::int64_t>, Error> decodeIntervalYearMonth(std::s
     } else {
         months = parseIntervalDigits(leadingStr) * 12;
         if (hasMonthField) {
-            months += parseIntervalDigits(std::string_view(digitStr).substr(2 * leadingPairBytes, 2));
+            months += parseIntervalDigits(std::string_view(digitStr).substr(2 * std::size_t{leadingPairBytes}, 2));
         }
     }
     if (sign < 0) months = -months;
@@ -623,7 +623,7 @@ std::expected<std::optional<IntervalDayFractionValue>, Error> decodeIntervalDayF
     const auto& [sign, digitStr] = **digitsR;
 
     IntervalDayFractionValue result;
-    std::string_view leadingRaw(digitStr.data(), 2 * leadingPairBytes);
+    std::string_view leadingRaw(digitStr.data(), 2 * std::size_t{leadingPairBytes});
     std::int64_t leadingValue = parseIntervalDigits(trimLeadingField(leadingRaw, leadingWidth));
     switch (start) {
         case 4: result.day = leadingValue; break;
@@ -631,7 +631,7 @@ std::expected<std::optional<IntervalDayFractionValue>, Error> decodeIntervalDayF
         case 8: result.minute = leadingValue; break;
         case 10: result.second = leadingValue; break;
     }
-    std::size_t pos = 2 * leadingPairBytes;
+    std::size_t pos = 2 * std::size_t{leadingPairBytes};
     for (unsigned tu = start + 2; tu <= wholeEnd; tu += 2) {
         std::int64_t value = parseIntervalDigits(std::string_view(digitStr).substr(pos, 2));
         pos += 2;
@@ -643,7 +643,7 @@ std::expected<std::optional<IntervalDayFractionValue>, Error> decodeIntervalDayF
     }
     if (fractionDigits > 0) {
         // An odd-length fraction is right-padded, as in DATETIME.
-        std::string_view fracRaw = std::string_view(digitStr).substr(pos, 2 * fractionPairBytes);
+        std::string_view fracRaw = std::string_view(digitStr).substr(pos, 2 * std::size_t{fractionPairBytes});
         result.fraction = static_cast<int>(parseIntervalDigits(fracRaw.substr(0, fractionDigits)));
         result.fractionDigits = static_cast<int>(fractionDigits);
     }

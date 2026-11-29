@@ -56,9 +56,7 @@ std::expected<std::vector<std::vector<std::byte>>, Error> splitRow(std::span<con
     for (const auto& col : columns) {
         std::size_t width = 0;
         switch (col.ifxType) {
-            case ifxtype::kChar: // CHAR(n): fixed width
-                width = col.encodedLength;
-                break;
+            case ifxtype::kChar:
             case ifxtype::kByte:
             case ifxtype::kText: width = col.encodedLength; break;
             case ifxtype::kBoolean: {

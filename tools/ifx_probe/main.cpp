@@ -4,10 +4,12 @@
 #include "sqli/version.h"
 
 #include <algorithm>
+#include <charconv>
 #include <cstdio>
 #include <cstdlib>
 #include <span>
 #include <string>
+#include <string_view>
 
 namespace {
 
@@ -296,7 +298,13 @@ int main(int argc, char** argv) {
     }
 
     std::string host = argv[1];
-    int port = std::atoi(argv[2]);
+    int port = 0;
+    std::string_view portArg = argv[2];
+    if (auto [end, ec] = std::from_chars(portArg.data(), portArg.data() + portArg.size(), port);
+        ec != std::errc{} || end != portArg.data() + portArg.size()) {
+        std::fprintf(stderr, "invalid port: %s\n", argv[2]);
+        return 1;
+    }
     std::string username = argv[3];
     std::string password = argv[4];
     std::string serverName = argc > 5 ? argv[5] : "informix";
