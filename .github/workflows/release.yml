@@ -27,6 +27,10 @@ jobs:
       - if: runner.os == 'Windows'
         uses: ilammy/msvc-dev-cmd@v1
       - if: runner.os == 'Windows'
+        uses: KyleMayes/install-llvm-action@v2
+        with:
+          version: '22.1.8'
+      - if: runner.os == 'Windows'
         run: choco install -y ninja
       - name: Build
         shell: bash

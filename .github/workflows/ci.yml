@@ -39,6 +39,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: ilammy/msvc-dev-cmd@v1
+      - uses: KyleMayes/install-llvm-action@v2
+        with:
+          version: '22.1.8'
       - name: Install Ninja
         run: choco install -y ninja
       - run: clang++ --version

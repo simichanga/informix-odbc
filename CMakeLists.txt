@@ -9,6 +9,8 @@ set(CMAKE_CXX_STANDARD 26)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+# No C++ modules; scanning only slows the build and confuses clang-tidy.
+set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
 # ifx_sqli is a static library linked into the shared driver.
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
