@@ -51,3 +51,7 @@ add_executable(ifx-agent
 )
 target_link_libraries(ifx-agent PRIVATE ifx_sqli ifx_agent_proto PkgConfig::GRPCXX)
 install(TARGETS ifx-agent RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+# Older Abseil, via the gRPC headers, includes <ciso646>, which libstdc++ 15 flags with #warning.
+if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+  target_compile_options(ifx-agent PRIVATE -Wno-\#warnings)
+endif()
