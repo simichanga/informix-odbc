@@ -1,6 +1,6 @@
 services:
   informix:
-    image: ibmcom/informix-developer-database:latest
+    image: ibmcom/informix-developer-database@sha256:069febf6b08d72866ad8d7b06c1caf190df423f7b407de1ce18e3d89a8f8803d
     container_name: ifxodbc_dev
     privileged: true
     tty: true
@@ -8,13 +8,7 @@ services:
     environment:
       LICENSE: accept
     ports:
-      - "9088:9088" # onsoctcp - the port this driver targets
-      - "9089:9089" # drsoctcp (DRDA), per this image's own sqlhosts - NOT SSL.
-                    # The real onsocssl listener is port 9090 (unexposed here);
-                    # SSL also needs a keystore this image doesn't ship with a
-                    # configured concsm.cfg for. See sqli/transport.h's useTls
-                    # doc comment - TLS support is unit-tested but not yet
-                    # live-verified against a real onsocssl listener.
+      - "9088:9088"
     volumes:
       - informix_data:/opt/ibm/data
     healthcheck:

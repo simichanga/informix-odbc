@@ -1,209 +1,109 @@
 # informix-odbc
 
-A from-scratch, cross-platform (Windows + Linux) ODBC driver for IBM Informix,
-written in C++26. IBM does not ship a native ODBC driver for Informix (only
-JDBC), so this implements Informix's proprietary "SQLI" wire protocol directly.
+[![ci](https://github.com/simichanga/informix-odbc/actions/workflows/ci.yml/badge.svg)](https://github.com/simichanga/informix-odbc/actions/workflows/ci.yml)
+[![docs](https://github.com/simichanga/informix-odbc/actions/workflows/docs.yml/badge.svg)](https://simichanga.github.io/informix-odbc/)
+[![license](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 
-See `docs/protocol-notes.md` for wire-format research notes (written from
-scratch, not derived from any vendor source code).
+An ODBC driver for IBM Informix, written from scratch in C++26. It speaks
+Informix's native SQLI wire protocol directly over TCP, so it needs no
+Informix Client SDK, no `INFORMIXDIR`, and nothing installed beyond a single
+shared library.
 
-## Docs
+IBM's own ODBC driver comes with the Client SDK: a large native install with
+its own licensing and platform matrix. This project replaces it with a
+self-contained `libifxodbc.so` / `ifxodbc.dll` that any ODBC application
+can load through a Driver Manager; CI exercises it with `isql` and pyodbc.
+The same protocol layer also runs as a gRPC service, `ifx-agent`, which
+lets a Go program use Informix without cgo.
 
-Browsable, searchable API docs (classes, files, call graphs, source
-browser): https://simichanga.github.io/informix-odbc/
+SQLI is undocumented. The wire format was worked out from recorded traffic
+and live experiments against IDS 14.10; [`docs/protocol.md`](docs/protocol.md)
+is the resulting reference.
 
-Rebuilt automatically on every push to master by
-`.github/workflows/docs.yml`. To build the same docs locally, run
-`doxygen Doxyfile` from the repo root (needs Doxygen and, for the call
-graphs, Graphviz) and open `docs/doxygen/html/index.html`.
+## What works
 
-## Status
+| Area | Status |
+|---|---|
+| Connect, disconnect, `SQLDriverConnect` with ODBC connection-string syntax | ✅ |
+| Prepare, execute, fetch, `SQLRowCount`, diagnostics with mapped SQLSTATEs | ✅ |
+| Parameters (`SQLBindParameter`, `SQLNumParams`, `SQLDescribeParam`) | ✅ |
+| Every scalar type: integers, FLOAT, DECIMAL (32 digits), CHAR/VARCHAR, DATE, DATETIME to FRACTION(5), both INTERVAL classes, BOOLEAN | ✅ read and write |
+| BYTE/TEXT and BLOB/CLOB, including chunked `SQLGetData` | ✅ read and write |
+| Transactions (`SQLEndTran`, `SQL_ATTR_AUTOCOMMIT`) | ✅ |
+| `SQLTables`, `SQLColumns`, `SQLGetTypeInfo` | ✅ |
+| `ifx-agent`: gRPC service with streaming results, transactions, graceful shutdown | ✅ |
+| Unicode (`SQL*W`), DSN-based `SQLConnect`, `SQLPrimaryKeys`/`SQLStatistics` | planned |
+| Windows Driver Manager registration | planned (the DLL builds and its tests pass) |
 
-**Working prototype, not yet production-grade.** Connect, prepare, execute,
-fetch, transactions, catalog functions (`SQLTables`/`SQLColumns`/
-`SQLGetTypeInfo`), and bind parameters for every MVP scalar type plus
-BOOLEAN/FLOAT/SMALLFLOAT/INTERVAL/both LOB families (simple BYTE/TEXT and
-smart BLOB/CLOB) all work end-to-end and are verified live against a real
-Informix server, through the real ODBC Driver Manager (not just unit
-tests). A separate `agent/` gRPC subprocess (`ifx-agent`) also wraps the
-`sqli/` protocol layer directly for a non-ODBC consumer (BOP, a backup
-tool) - see `STATUS.md` for that component's own status. DSN-based
-`SQLConnect`, `SQLPrimaryKeys`/`SQLStatistics`, Unicode, and Windows
-driver registration are not implemented yet.
+See [`docs/status.md`](docs/status.md) for the complete support matrix and
+known limitations, and [`ROADMAP.md`](ROADMAP.md) for what's next.
 
-See [`STATUS.md`](STATUS.md) for the full status report: what's done,
-what's missing, and how it was verified. See
-[`docs/production-plan.md`](docs/production-plan.md) for the phased plan to
-close the gaps.
+## Architecture
 
-When you're done testing, `docker compose down` (from `docker/`) stops the
-dev container.
-
-## Layout
-
-- `sqli/`: the SQLI wire protocol implementation (transport, handshake,
-  statement protocol, type codecs). No ODBC dependency.
-- `driver/`: the ODBC driver surface (`SQL*` entry points), built on `sqli/`.
-- `tools/ifx_probe/`: a small CLI for exercising the protocol layer directly,
-  without going through ODBC.
-- `tools/odbc_dm_probe/`: a CLI that links against the *real* platform ODBC
-  Driver Manager, to prove the driver actually works through the standard
-  `SQLAllocHandle`/`SQLDriverConnect`/... path an app would use.
-- `tests/`: unit tests (codecs) and integration tests (against a live
-  Informix instance).
-- `agent/`: `ifx-agent`, a gRPC server wrapping `sqli/` directly (bypassing
-  the ODBC layer) for a non-ODBC consumer - see `STATUS.md`. Gated behind
-  the `IFX_BUILD_AGENT` CMake option (off by default; needs system
-  grpc/protobuf dev packages).
-- `docker/`: `docker-compose.yml` for a local dev Informix instance; see
-  `docker/README.md` for confirmed connection details.
-
-## Quickstart: run it yourself (no prior C++/ODBC experience needed)
-
-This walks through building the driver and proving it actually talks to a
-real Informix server, in three levels of "how real do you want the test to
-be." Every command below was run and confirmed working as part of writing
-this doc.
-
-### 0. Prerequisites
-
-- `clang++` with C++26 support, `cmake` >= 3.28, `ninja`, and Docker.
-- On Windows you additionally need the Windows SDK (for `sql.h`/`sqlext.h`,
-  usually already present if you have Visual Studio Build Tools installed).
-- On Linux, you need `unixodbc-dev` (`sudo apt install unixodbc unixodbc-dev
-  odbcinst`) for the ODBC headers and the `isql` CLI test tool used below.
-
-### 1. Start a local Informix server
-
-```
-cd docker
-docker compose up -d
+```mermaid
+flowchart LR
+    app["ODBC application<br/>isql, pyodbc, ..."] --> dm["Driver Manager<br/>unixODBC"]
+    dm --> driver["driver/<br/>libifxodbc.so"]
+    go["Go service (BOP)"] -- gRPC --> agent["agent/<br/>ifx-agent"]
+    driver --> sqli["sqli/<br/>SQLI protocol"]
+    agent --> sqli
+    sqli -- "TCP / TLS" --> ifx[("Informix<br/>onsoctcp")]
 ```
 
-First boot takes a few minutes (it's building `sysmaster`/`sysadmin`/etc. from
-scratch). Watch for it to come up:
+- **`sqli/`**: the wire protocol. It covers the handshake, capability
+  negotiation, the statement lifecycle, type codecs, LOB transfer and the
+  fastpath RPC used for smart LOBs. It has no ODBC dependency.
+- **`driver/`**: the ODBC 3.x surface, with handles, the statement state
+  machine, C type conversions, catalog functions and SQLSTATE mapping.
+- **`agent/`**: `ifx-agent`, a gRPC front end over `sqli/` that reuses the
+  driver's value encoders, so both surfaces agree on every type
+  ([`agent/README.md`](agent/README.md)).
+- **`tools/`**: `ifx_probe` (protocol-level CLI) and `odbc_dm_probe` (an
+  end-to-end suite run through the real Driver Manager).
 
-```
-docker exec ifxodbc_dev bash -lc 'onstat -'
-```
+## Quick start
 
-Wait until you see `-- On-Line --`. (The container's own Docker healthcheck
-is flaky and can report "unhealthy" even once the server is actually online;
-trust `onstat -`, not `docker ps`.) Connection details for this dev instance
-(baked into the image, dev-only): host `localhost`, port `9088`, server name
-`informix`, user `informix`, password `in4mix`. See `docker/README.md` for
-more.
+Requirements: Clang 21 or newer (C++26), CMake 3.28+, Ninja, Docker, and on
+Linux `unixodbc-dev` and `libssl-dev`.
 
-### 2. Build the driver
+```sh
+docker compose -f docker/docker-compose.yml up -d    # local Informix, ready in a few minutes
+cmake --preset dev && cmake --build --preset dev
+ctest --preset dev                                   # unit tests, no server needed
 
-```
-cmake -G Ninja -B build -DCMAKE_CXX_COMPILER=clang++
-cmake --build build
-```
-
-This builds the shared library (`build/driver/ifxodbc.dll` on Windows,
-`build/driver/libifxodbc.so` on Linux), the two CLI probe tools, and the unit
-tests.
-
-### 3. Run the unit tests (no server needed)
-
-```
-ctest --test-dir build --output-on-failure
+isql -v -k "DRIVER=$PWD/build/dev/driver/libifxodbc.so;HOST=127.0.0.1;SERVICE=9088;\
+SERVER=informix;UID=informix;PWD=in4mix;DATABASE=sysmaster"
 ```
 
-Should print `100% tests passed` (unit tests covering handshake encoding,
-every scalar type codec, bind-parameter encoding, and INSERT table-name
-parsing, run against frozen known-good byte captures - see `tests/` for
-the current count, which grows as coverage does).
+[`docs/getting-started.md`](docs/getting-started.md) covers installing and
+registering the driver, connection-string keywords, the integration test
+suite, and Windows.
 
-### 4. Smoke-test against the live server, protocol-level (simplest, works on any platform)
+## Testing
 
-`tools/ifx_probe` talks the wire protocol directly, no ODBC layer, no Driver
-Manager, so it's the fastest way to confirm the driver can actually reach and
-query your server:
+- **Unit tests**: codecs checked against captured server bytes,
+  bind encoding, connection-string parsing and the `?` counter.
+- **Integration tests**: live round trips for every type, both LOB families
+  and transactions, against a real server.
+- **`odbc_dm_probe`**: nine suites run through unixODBC, the same path an
+  application takes: conversions, diagnostics, parameters, smart LOBs,
+  transactions and catalog functions.
+- **`agent/testclient`**: end-to-end checks of `ifx-agent`, including
+  backup-and-restore value fidelity and graceful shutdown under load.
 
-```
-./build/tools/ifx_probe/ifx_probe host port user password [servername] [database] [sql]
-```
+CI runs all of them against a containerized Informix on every push. It also
+runs the unit tests under AddressSanitizer and UBSan, builds on Windows, and
+checks formatting and clang-tidy.
 
-Example, against the Docker dev server:
+## Documentation
 
-```
-./build/tools/ifx_probe/ifx_probe 127.0.0.1 9088 informix in4mix informix sysmaster \
-  "select tabid, tabname from systables where tabid <= 3"
-```
+- [Protocol reference](docs/protocol.md): SQLI as implemented here, byte by byte
+- [Status and limitations](docs/status.md)
+- [Getting started](docs/getting-started.md)
+- [API reference](https://simichanga.github.io/informix-odbc/) (Doxygen)
+- [Changelog](CHANGELOG.md)
 
-Expected output: connection info, a column list, then 3 rows
-(`systables`/`syscolumns`/`sysindices`) and `disconnected cleanly.`
+## License
 
-### 5. Full ODBC-level test through a real Driver Manager (the real deal)
-
-This is the test that matters: does a *standard ODBC application*, not this
-project's own code, see correct results through `SQLDriverConnect`/
-`SQLFetch`/etc.?
-
-**Important, confirmed while writing this doc**: the native **Windows** ODBC
-Driver Manager currently refuses to load this driver via a `DRIVER={path}`
-connection string (no registry registration exists yet; see `STATUS.md`).
-The verified path today is **Linux**, either natively or via **WSL2** on
-Windows:
-
-```
-# inside WSL2 / a Linux shell, with unixodbc-dev installed
-cmake -G Ninja -B build-linux -DCMAKE_CXX_COMPILER=clang++
-cmake --build build-linux
-
-isql -k "DRIVER=build-linux/driver/libifxodbc.so;HOST=127.0.0.1;SERVICE=9088;SERVER=informix;UID=informix;PWD=in4mix;DATABASE=sysmaster"
-```
-
-At the `SQL>` prompt:
-
-```
-select tabid, tabname from systables where tabid <= 3;
-```
-
-You should see a real table with headers and 3 correct rows, then
-`SQLRowCount returns -1` (expected for a SELECT) and `3 rows fetched`. Type
-`quit` to exit.
-
-If WSL2's clang++ picks the wrong (headerless) GCC installation and the build
-fails with missing standard library headers, see the note in `STATUS.md` and
-`docs/protocol-notes.md`'s build history: you may need to pin
-`CMAKE_CXX_FLAGS`/`CMAKE_EXE_LINKER_FLAGS`/`CMAKE_SHARED_LINKER_FLAGS` to a
-specific GCC version's include/lib paths.
-
-### 6. Optional: run the live integration test
-
-Exercises every MVP scalar type (including NULLs) through the real
-prepare-execute-fetch path against your server, asserting each decoded value:
-
-```
-cmake -G Ninja -B build -DCMAKE_CXX_COMPILER=clang++ -DIFX_ENABLE_INTEGRATION_TESTS=ON
-cmake --build build --target type_probe_integration_test
-./build/tests/integration/type_probe_integration_test
-```
-
-It creates its own fixture table on the target database (default:
-`ifxodbc_test`) but does **not** create the database itself; create it once
-before the first run:
-
-```
-docker exec ifxodbc_dev bash -lc 'echo "create database ifxodbc_test with buffered log;" | dbaccess sysmaster -'
-```
-
-("database already exists" is a harmless error if you've run this before.)
-Override the target with environment variables if needed: `IFX_HOST`,
-`IFX_PORT`, `IFX_USER`, `IFX_PASSWORD`, `IFX_SERVER`, `IFX_DATABASE`.
-
-Expect `all assertions passed` at the end.
-
-### Troubleshooting
-
-- **`isql` / `SQLDriverConnect` fails with `IM002`** on Windows: expected,
-  see step 5, this only works through Linux/unixODBC today.
-- **Connect hangs or times out**: confirm the container is actually
-  `On-Line` (step 1); first boot takes longer than the Docker healthcheck
-  window.
-- **`SQ_ERROR` sqlcode `-208` on connect**: this is a real protocol
-  requirement (the server rejects an empty environment-variable set), not a
-  bug in your setup; shouldn't occur with an unmodified build.
+[Apache 2.0](LICENSE). Informix is a trademark of IBM. This project is not
+affiliated with or endorsed by IBM.
