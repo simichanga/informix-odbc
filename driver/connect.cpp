@@ -1,9 +1,3 @@
-// SQLSetEnvAttr/SQLGetEnvAttr, SQLSetConnectAttr/SQLGetConnectAttr,
-// SQLDriverConnect/SQLConnect/SQLDisconnect: the Phase 4 slice 1 core -
-// getting a real Driver Manager through a full connect/disconnect cycle.
-// See the plan (docs/protocol-notes.md's sibling plan file) for why this
-// slice is sequenced first: a DM that can't complete this handshake never
-// calls any of the SQL execution functions at all.
 
 #include "driver/connstr.h"
 #include "driver/error_map.h"
@@ -16,9 +10,7 @@ using namespace ifxodbc;
 
 namespace {
 
-// Shared by SQLDriverConnect and (eventually) SQLConnect: parses the
-// driver-keyword attribute set (HOST/SERVICE/SERVER/DATABASE/UID/PWD, per
-// the plan) and attempts the underlying sqli connect.
+// Connects using HOST, SERVICE, SERVER, DATABASE, UID and PWD.
 SQLRETURN connectWithAttrs(OdbcConnection& conn, const std::map<std::string, std::string>& attrs) {
     if (conn.connected) {
         postDriverError(conn.diag, "08002", "connection already established");
@@ -64,10 +56,7 @@ IFXODBC_EXPORT SQLRETURN SQL_API SQLSetEnvAttr(SQLHENV EnvironmentHandle, SQLINT
         env->odbcVersion = static_cast<SQLINTEGER>(reinterpret_cast<std::intptr_t>(ValuePtr));
         return SQL_SUCCESS;
     }
-    // Anything else (e.g. SQL_ATTR_CONNECTION_POOLING, a process-global
-    // attribute this driver doesn't participate in) is accepted as a no-op
-    // rather than rejected, matching how many drivers treat env attributes
-    // they don't specifically need to act on.
+    // Other environment attributes are accepted and ignored.
     return SQL_SUCCESS;
 }
 
@@ -94,13 +83,8 @@ IFXODBC_EXPORT SQLRETURN SQL_API SQLSetConnectAttr(SQLHDBC ConnectionHandle, SQL
     switch (Attribute) {
         case SQL_ATTR_AUTOCOMMIT: {
             auto newValue = static_cast<SQLUINTEGER>(reinterpret_cast<std::intptr_t>(ValuePtr));
-            // Per the ODBC spec: turning autocommit back on commits
-            // whatever transaction is currently open, rather than leaving
-            // it dangling with no way left to end it (SQLEndTran would
-            // still work, but a caller that just asked for autocommit
-            // semantics shouldn't have to know that). No-op if nothing is
-            // open, which covers both "was already autocommit" and "was
-            // manual-commit but hadn't executed a statement yet."
+            // Turning autocommit back on commits the open transaction, as the spec
+            // requires.
             if (newValue == SQL_AUTOCOMMIT_ON && conn->transactionOpen) {
                 if (!conn->connected || !conn->sqli) {
                     postDriverError(conn->diag, "08003", "connection not open");
@@ -120,11 +104,7 @@ IFXODBC_EXPORT SQLRETURN SQL_API SQLSetConnectAttr(SQLHDBC ConnectionHandle, SQL
             conn->loginTimeoutSec = static_cast<SQLUINTEGER>(reinterpret_cast<std::intptr_t>(ValuePtr));
             return SQL_SUCCESS;
         default:
-            // Round-tripped-but-unenforced for anything else, same
-            // rationale as SQLSetEnvAttr above - a DM that sets an
-            // attribute it considers routine (e.g. SQL_ATTR_TXN_ISOLATION)
-            // shouldn't get SQL_ERROR just because this driver doesn't act
-            // on it yet.
+            // Accepted and reported back, so routine Driver Manager settings don't fail.
             return SQL_SUCCESS;
     }
 }
@@ -170,11 +150,7 @@ IFXODBC_EXPORT SQLRETURN SQL_API SQLDriverConnect(SQLHDBC ConnectionHandle, SQLH
     SQLRETURN rc = connectWithAttrs(*conn, attrs);
     if (rc != SQL_SUCCESS) return rc;
 
-    // No GUI prompting (SQL_DRIVER_PROMPT/COMPLETE) is implemented -
-    // DriverCompletion is accepted but ignored, matching SQL_DRIVER_NOPROMPT
-    // behavior, since this driver requires a fully-specified connection
-    // string rather than an interactive dialog (out of scope: no GUI
-    // toolkit dependency for a CLI-oriented MVP driver).
+    // No prompting: the connection string must be complete.
     if (OutConnectionString && BufferLength > 0) {
         auto toCopy = std::min<std::size_t>(connStr.size(), static_cast<std::size_t>(BufferLength - 1));
         std::memcpy(OutConnectionString, connStr.data(), toCopy);
@@ -191,11 +167,6 @@ IFXODBC_EXPORT SQLRETURN SQL_API SQLConnect(SQLHDBC ConnectionHandle, SQLCHAR* S
     if (!conn) return SQL_INVALID_HANDLE;
     conn->diag.clear();
 
-    // DSN-based connect (odbc.ini lookup via SQLGetPrivateProfileString) is
-    // not implemented yet - this driver's MVP path is SQLDriverConnect's
-    // explicit-keyword form. ServerName is accepted as the INFORMIXSERVER
-    // name directly (not a DSN) so a caller that already knows HOST/SERVICE
-    // out-of-band could still succeed, but that's not the intended path.
     postDriverError(conn->diag, "HYC00",
                      "SQLConnect (DSN-based connect) is not yet implemented; use SQLDriverConnect");
     (void)ServerName;
@@ -213,12 +184,8 @@ IFXODBC_EXPORT SQLRETURN SQL_API SQLDisconnect(SQLHDBC ConnectionHandle) {
         return SQL_ERROR;
     }
 
-    // An unresolved manual-commit transaction shouldn't be left for the
-    // server to decide about on its own - roll it back explicitly so
-    // disconnecting has the same "nothing half-applied" guarantee
-    // regardless of autocommit mode. Best-effort: a failed rollback here
-    // doesn't block the disconnect itself, since there would be no way to
-    // retry it afterward anyway.
+    // Roll back an open transaction so disconnecting never leaves half-applied
+    // work. A failure here doesn't block the disconnect.
     if (conn->transactionOpen) {
         (void)conn->sqli->rollbackTransaction();
         conn->transactionOpen = false;

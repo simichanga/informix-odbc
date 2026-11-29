@@ -19,10 +19,8 @@ SQLRETURN DiagQueue::getDiagRec(SQLSMALLINT recNumber, SQLCHAR* sqlState, SQLINT
     }
     if (nativeErrorPtr) *nativeErrorPtr = rec.nativeError;
 
-    // SQLGetDiagRec truncates into the caller's buffer and reports the
-    // *untruncated* length via textLengthPtr, returning
-    // SQL_SUCCESS_WITH_INFO (with a 01004 diag of its own, per spec) when
-    // truncation occurred - mirrored here for messageText specifically.
+    // Truncates to the buffer, reports the full length and returns
+    // SQL_SUCCESS_WITH_INFO when truncated.
     auto fullLen = static_cast<SQLSMALLINT>(rec.message.size());
     if (textLengthPtr) *textLengthPtr = fullLen;
 

@@ -31,9 +31,7 @@ std::string formatDatetime(const ifxsqli::DatetimeValue& dt) {
     return buf;
 }
 
-// %.17g/%.9g round-trip double/float exactly (the minimum digit counts that
-// guarantee it per IEEE 754), unlike std::to_string's fixed 6-decimal-place
-// default which would silently truncate.
+// %.17g and %.9g round-trip exactly.
 std::string formatDouble(double d) {
     char buf[32];
     std::snprintf(buf, sizeof(buf), "%.17g", d);
@@ -46,11 +44,7 @@ std::string formatFloat(float f) {
     return buf;
 }
 
-// Matches Informix's own text rendering (dbaccess's display of the same
-// value, e.g. "3-07" or "-3-07"), not ISO 8601 - months is always shown
-// zero-padded to 2 digits regardless of whether the qualifier includes a
-// MONTH field (YEAR TO YEAR intervals decode with months%12 == 0, which
-// still prints as "-00").
+// Renders like dbaccess ("3-07", "-3-07"), not ISO 8601.
 std::string formatIntervalYearMonth(std::int64_t months) {
     bool negative = months < 0;
     if (negative) months = -months;
@@ -60,21 +54,8 @@ std::string formatIntervalYearMonth(std::int64_t months) {
     return buf;
 }
 
-// Same convention as formatIntervalYearMonth: matches Informix's own
-// display, not ISO 8601. `start`/`wholeEnd` are the qualifier's start code
-// and effective end code (FRACTION already collapsed to SECOND=10 by the
-// caller, same convention decodeIntervalDayFraction's own `wholeEnd` uses)
-// - needed, not just "does DAY appear", because which field is the
-// *leading* one (printed unpadded, with the sign) and how many trailing
-// fields to print at all both depend on the full qualifier shape, not just
-// whether DAY is present. A prior version took only a `hasDayField` bool
-// and always printed the full "HH:MM:SS" shape regardless of `wholeEnd`,
-// and always used `iv.hour` as the leading value regardless of `start` -
-// wrong for any qualifier narrower than *_TO_SECOND (a spurious trailing
-// ":00" field) and any MINUTE- or SECOND-anchored qualifier (the true
-// leading value printed in the wrong slot, with `iv.hour`, always 0 for
-// those qualifiers, printed first instead). Fixed by iterating the same
-// start..wholeEnd field walk decodeIntervalDayFraction itself uses.
+// Renders like dbaccess. Only the fields from `start` to `wholeEnd` are
+// printed, and the leading one is unpadded and carries the sign.
 std::string formatIntervalDayFraction(const ifxsqli::IntervalDayFractionValue& iv, unsigned start,
                                        unsigned wholeEnd) {
     char buf[64];
@@ -86,10 +67,7 @@ std::string formatIntervalDayFraction(const ifxsqli::IntervalDayFractionValue& i
         case 10: leadingValue = iv.second; break;
     }
     int len = std::snprintf(buf, sizeof(buf), "%s%lld", iv.negative ? "-" : "", leadingValue);
-    // The separator right after the leading field is a space only when DAY
-    // is the leading field (Informix's own "D HH:MM:SS" display); every
-    // other field-to-field separator, including DAY's own subsequent ones,
-    // is a colon.
+    // "D HH:MM:SS": a space after DAY, colons elsewhere.
     const char* sepAfterLeading = (start == 4) ? " " : ":";
     bool firstAfterLeading = true;
     for (unsigned tu = start + 2; tu <= wholeEnd && len > 0 && static_cast<std::size_t>(len) < sizeof(buf); tu += 2) {

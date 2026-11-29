@@ -25,13 +25,8 @@ bool isIntegerFamily(int ifxType) {
     }
 }
 
-// Widens any MVP integer-family column to int64_t so the C-type writers
-// below share one overflow-checked narrowing path instead of one per
-// (source type, target type) pair. NULL is nullopt, matching the
-// sqli/types.h decoders' own convention. Caller must check isIntegerFamily
-// first - this only decodes, it doesn't classify (an unsupported source
-// type is a driver-level "no such conversion" outcome, not a protocol
-// decode error, so it's not reported via this function's Error channel).
+// Widens any integer-family column to int64_t so every C target shares one
+// range-checked narrowing. The caller checks isIntegerFamily first.
 std::expected<std::optional<std::int64_t>, Error> decodeAsInt64(const ColumnDesc& col, std::span<const std::byte> raw) {
     switch (col.ifxType) {
         case ifxtype::kSmallInt: {
@@ -58,11 +53,7 @@ std::expected<std::optional<std::int64_t>, Error> decodeAsInt64(const ColumnDesc
 
 template <class T>
 NativeConvertStatus writeIntegral(std::int64_t v, SQLPOINTER out, SQLLEN* indPtr) {
-    // Parenthesized (std::numeric_limits<T>::min)()/max() to defeat
-    // windows.h's own min/max macros (this file has no NOMINMAX guard,
-    // matching driver/handles.h's existing windows.h include) - without
-    // this, "std::numeric_limits<T>::min()" expands as a macro call and
-    // fails to compile.
+    // Parenthesized to dodge windows.h's min/max macros.
     if (v < static_cast<std::int64_t>((std::numeric_limits<T>::min)()) ||
         v > static_cast<std::int64_t>((std::numeric_limits<T>::max)())) {
         return NativeConvertStatus::kOverflow;
@@ -97,9 +88,7 @@ SQL_TIMESTAMP_STRUCT timestampStructFromDatetime(const DatetimeValue& dt) {
     ts.hour = static_cast<SQLUSMALLINT>(dt.hour);
     ts.minute = static_cast<SQLUSMALLINT>(dt.minute);
     ts.second = static_cast<SQLUSMALLINT>(dt.second);
-    // SQL_TIMESTAMP_STRUCT.fraction is nanoseconds; dt.fraction is a plain
-    // fractionDigits-wide integer (e.g. FRACTION(5) .12345 -> fraction=12345,
-    // fractionDigits=5), so scale up by 10^(9-fractionDigits).
+    // fraction is in nanoseconds; dt.fraction has fractionDigits digits.
     ts.fraction = 0;
     if (dt.fractionDigits > 0) {
         std::uint32_t scale = 1;
@@ -171,16 +160,7 @@ std::expected<NativeConvertResult, Error> writeNativeCell(const ColumnDesc& col,
                     if (strLenOrIndPtr) *strLenOrIndPtr = SQL_NULL_DATA;
                     return NativeConvertResult{NativeConvertStatus::kNull};
                 }
-                // Exact-decimal-string -> double is inherently an
-                // approximation (the whole reason decodeDecimal hands back a
-                // string instead of a float) - acceptable for SQL_C_DOUBLE
-                // specifically, since that's what the caller asked for.
-                // std::from_chars (not strtod/atof) deliberately - this
-                // driver can be loaded into any host process, and strtod's
-                // decimal-point character follows the process-wide
-                // LC_NUMERIC locale (a process that set a comma-decimal
-                // locale would silently truncate "12345.67" at the dot);
-                // from_chars is always locale-independent.
+                // from_chars because strtod depends on the host process's LC_NUMERIC.
                 double parsed = 0.0;
                 std::from_chars((*v)->data(), (*v)->data() + (*v)->size(), parsed);
                 return NativeConvertResult{writeDouble(parsed, targetValuePtr, strLenOrIndPtr)};

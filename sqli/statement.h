@@ -8,6 +8,7 @@
 #include <expected>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace ifxsqli {
@@ -43,6 +44,10 @@ struct BindParam {
     /// a NULL value, which sends no stream at all.
     std::optional<std::vector<std::byte>> simpleLobContent;
 };
+
+/// Counts "?" markers outside quoted literals and the three Informix
+/// comment forms (--, {...} and /*...*/).
+[[nodiscard]] std::size_t countParamMarkers(std::string_view sql);
 
 /// A prepared statement and its forward-only cursor:
 /// prepare, execute, fetchRow until exhausted, close, release.

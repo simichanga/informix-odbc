@@ -1,8 +1,3 @@
-// SQLGetInfo / SQLGetFunctions: driver/DBMS introspection the Driver
-// Manager (and clients like isql) use to decide how to talk to us. The
-// plan's Phase 4 slice 1 explicitly calls out not guessing this list -
-// this is a reasonable starting baseline to get a real DM through connect;
-// expect to extend it once tested against an actual ODBC trace.
 
 #include "driver/error_map.h"
 #include "driver/handles.h"
@@ -31,9 +26,7 @@ SQLRETURN writeNumeric(SQLPOINTER out, SQLSMALLINT* lengthPtr, T value) {
     return SQL_SUCCESS;
 }
 
-// Marks a function as supported in the ODBC 3.0 SQLGetFunctions bitmap
-// (see sqlext.h's SQL_FUNC_EXISTS for the read-side counterpart of this
-// exact bit layout: one bit per function ID, packed 16 per SQLUSMALLINT).
+// Sets a function's bit in the SQL_API_ODBC3_ALL_FUNCTIONS bitmap.
 void markSupported(SQLUSMALLINT* bitmap, SQLUSMALLINT functionId) {
     bitmap[functionId >> 4] |= static_cast<SQLUSMALLINT>(1u << (functionId & 0x0F));
 }
@@ -76,17 +69,8 @@ IFXODBC_EXPORT SQLRETURN SQL_API SQLGetInfo(SQLHDBC ConnectionHandle, SQLUSMALLI
         case SQL_CATALOG_NAME_SEPARATOR:
             return writeString(InfoValuePtr, BufferLength, StringLengthPtr, ".");
         case SQL_TXN_CAPABLE:
-            // SQL_TC_DML, not SQL_TC_ALL/SQL_TC_DDL_COMMIT: SQ_BEGIN/
-            // SQ_CMMTWORK/SQ_RBWORK are confirmed live for DML statements
-            // (see docs/protocol-notes.md's Transactions section), but
-            // whether DDL inside an open transaction behaves the way any
-            // of the SQL_TC_DDL_* values promise hasn't been checked.
-            // Was SQL_TC_NONE before SQLEndTran existed - left at NONE
-            // this long was itself a bug once transactions were wired up:
-            // unixODBC's Driver Manager consults this (together with
-            // SQLGetFunctions) before it will even attempt to call
-            // SQLEndTran, and returns IM001 itself without reaching this
-            // driver's code at all if it's NONE.
+            // Must not be SQL_TC_NONE: unixODBC checks this before forwarding SQLEndTran.
+            // DDL inside a transaction is untested, so only DML is claimed.
             return writeNumeric<SQLUSMALLINT>(InfoValuePtr, StringLengthPtr, SQL_TC_DML);
         case SQL_GETDATA_EXTENSIONS:
             return writeNumeric<SQLUINTEGER>(InfoValuePtr, StringLengthPtr, 0);
@@ -111,9 +95,6 @@ IFXODBC_EXPORT SQLRETURN SQL_API SQLGetFunctions(SQLHDBC ConnectionHandle, SQLUS
     conn->diag.clear();
     if (!SupportedPtr) return SQL_ERROR;
 
-    // Functions implemented so far (Phase 4 slices 1-2: handle lifetime +
-    // connect/disconnect + diagnostics/info + the SQL_C_CHAR SELECT round
-    // trip). Extended as later slices land.
     static constexpr SQLUSMALLINT kImplemented[] = {
         SQL_API_SQLALLOCHANDLE,     SQL_API_SQLFREEHANDLE,      SQL_API_SQLSETENVATTR,
         SQL_API_SQLGETENVATTR,      SQL_API_SQLSETCONNECTATTR,  SQL_API_SQLGETCONNECTATTR,

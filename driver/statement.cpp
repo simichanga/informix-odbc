@@ -1,8 +1,3 @@
-// Phase 4 slice 2: SQLPrepare/SQLExecute/SQLExecDirect, SQLNumResultCols,
-// SQLDescribeCol, SQLColAttribute, SQLBindCol, SQLFetch, SQLGetData,
-// SQLFreeStmt, SQLRowCount - the SQL_C_CHAR-only SELECT round trip. See the
-// plan for why native C-type conversions (SQL_C_SLONG, SQL_DATE_STRUCT,
-// etc.) are deliberately deferred to slice 3.
 
 #include "driver/bind_encode.h"
 #include "driver/convert.h"
@@ -28,11 +23,8 @@ std::string toStdString(SQLCHAR* text, SQLINTEGER length) {
     return std::string(reinterpret_cast<const char*>(text), static_cast<std::size_t>(length));
 }
 
-// Writes `text` (or a NULL indicator) into an application buffer per the
-// SQLGetData/SQLBindCol truncation contract: copies up to BufferLength-1
-// bytes plus a NUL, reports the *untruncated* length via
-// StrLen_or_IndPtr, and signals truncation to the caller via the returned
-// bool (so callers can post 01004 and return SQL_SUCCESS_WITH_INFO).
+// SQLGetData/SQLBindCol character contract: copy up to BufferLength-1 bytes
+// plus a NUL and report the full length. Returns true if truncated (01004).
 bool writeCharResult(const CellText& cell, SQLPOINTER targetValuePtr, SQLLEN bufferLength, SQLLEN* strLenOrIndPtr) {
     if (cell.isNull) {
         if (strLenOrIndPtr) *strLenOrIndPtr = SQL_NULL_DATA;
@@ -48,19 +40,11 @@ bool writeCharResult(const CellText& cell, SQLPOINTER targetValuePtr, SQLLEN buf
     return toCopy < fullLen;
 }
 
-// Smart LOBs (BLOB/CLOB) share wire type kBoolean (41) with real BOOLEAN
-// columns - the only way to tell them apart is ColumnDesc::extendedTypeName
-// (see sqli/statement.cpp's splitRow and docs/protocol-notes.md's Smart
-// large objects section). Centralized here since sqlTypeFor/columnSizeFor/
-// writeColumnValue/SQLGetData's lobState setup all need the same check.
 bool isSmartLobColumn(const ifxsqli::ColumnDesc& col) {
     return col.ifxType == ifxsqli::ifxtype::kBoolean &&
            (col.extendedTypeName == "blob" || col.extendedTypeName == "clob");
 }
 
-// Maps an Informix base type code to the nearest standard SQL_* type, for
-// SQLDescribeCol/SQLColAttribute. Approximate by design (Phase 4 slice 2 is
-// about proving the round trip works, not full catalog-metadata fidelity).
 SQLSMALLINT sqlTypeFor(const ifxsqli::ColumnDesc& col) {
     using namespace ifxsqli::ifxtype;
     if (isSmartLobColumn(col)) {
@@ -83,14 +67,12 @@ SQLSMALLINT sqlTypeFor(const ifxsqli::ColumnDesc& col) {
         case kSmallFloat: return SQL_REAL;
         case kByte: return SQL_LONGVARBINARY;
         case kText: return SQL_LONGVARCHAR;
-        default: return SQL_VARCHAR; // unknown types still round-trip as text (driver/convert.h's default case)
+        default: return SQL_VARCHAR;  // anything else is rendered as text
     }
 }
 
 SQLULEN columnSizeFor(const ifxsqli::ColumnDesc& col) {
     using namespace ifxsqli::ifxtype;
-    // Smart LOBs have no declared width, same unconfirmed-first-hypothesis
-    // sentinel as simple LOBs (kByte/kText below).
     if (isSmartLobColumn(col)) return 2147483647;
     switch (col.ifxType) {
         case kSmallInt: return 5;
@@ -107,11 +89,7 @@ SQLULEN columnSizeFor(const ifxsqli::ColumnDesc& col) {
         case kBoolean: return 1;
         case kFloat: return 15;      // SQL_DOUBLE's standard COLUMN_SIZE (ODBC spec)
         case kSmallFloat: return 7;  // SQL_REAL's standard COLUMN_SIZE (ODBC spec)
-        // Simple LOBs have no declared width (unlike CHAR/VARCHAR's
-        // collength) - INT32_MAX is an unconfirmed first hypothesis
-        // (matching a common ODBC driver convention for "unbounded" long
-        // types), not traced against a live SQLColumns/SQLDescribeCol
-        // capture the way DATE's precisionField=4 eventually was.
+        // Long types report the conventional "unbounded" size.
         case kByte:
         case kText: return 2147483647;
         default: return 0;
@@ -122,13 +100,8 @@ SQLSMALLINT decimalDigitsFor(const ifxsqli::ColumnDesc& col) {
     return (col.ifxType == ifxsqli::ifxtype::kDecimal) ? static_cast<SQLSMALLINT>(col.encodedLength & 0xFF) : 0;
 }
 
-// Copies from an already-fetched LOB's resumable state into the caller's
-// buffer, per the truncate-and-report-full-length/resumable-offset contract
-// both simple and smart LOBs share once their content is in memory (only
-// how `st.content` gets populated differs between the two - see
-// writeSimpleLobColumnValue/writeSmartLobColumnValue). `st.loaded` must
-// already be true; `st.exhausted` is the caller's responsibility to check
-// before deciding whether a fetch is even needed.
+// Hands the next piece of a loaded LOB to the caller, reporting the remaining
+// length.
 SQLRETURN writeLobBytesFromState(DiagQueue& diag, LobFetchState& st, SQLSMALLINT effectiveType,
                                   SQLPOINTER targetValuePtr, SQLLEN bufferLength, SQLLEN* strLenOrIndPtr) {
     std::size_t available = st.content.size() - st.offset;
@@ -137,9 +110,6 @@ SQLRETURN writeLobBytesFromState(DiagQueue& diag, LobFetchState& st, SQLSMALLINT
         capacity = effectiveType == SQL_C_CHAR ? static_cast<std::size_t>(bufferLength) - 1
                                                 : static_cast<std::size_t>(bufferLength);
     }
-    // Written as a ternary, not std::min, to avoid colliding with
-    // windows.h's own min macro in this translation unit (same avoidance
-    // driver/bind_encode.cpp uses).
     std::size_t toCopy = capacity < available ? capacity : available;
     if (targetValuePtr && toCopy > 0) {
         std::memcpy(targetValuePtr, st.content.data() + st.offset, toCopy);
@@ -158,25 +128,9 @@ SQLRETURN writeLobBytesFromState(DiagQueue& diag, LobFetchState& st, SQLSMALLINT
     return SQL_SUCCESS;
 }
 
-// Simple LOB (BYTE/TEXT) column fetch: genuinely can't live in
-// formatCellAsText/writeNativeCell's pure (raw bytes in, value out)
-// signatures the way every other type does, since `raw` here is only the
-// 56-byte in-row descriptor (sqli/types.h's kSimpleLobDescriptorSize doc
-// comment) - the actual content needs a second network round trip
-// (SqliConnection::fetchSimpleLob) via the statement's connection.
-//
-// `state` is nullptr for a SQLBindCol-driven fetch (SQLFetch's
-// bound-column loop): every other bound column type is single-shot
-// (truncate-if-too-small, no resumability across calls), and this matches
-// that by using a throwaway local LobFetchState that's discarded after
-// one call, so a bound LOB column behaves the same way. Non-null for the
-// SQLGetData path, where the caller (SQLGetData) looks up/creates a
-// per-column entry in OdbcStatement::lobFetchState so repeated calls
-// resume from where the last one left off, per the ODBC-standard
-// "SQLGetData in a loop with a small buffer" idiom LOBs specifically
-// exist for - confirmed live via a direct-export harness driving exactly
-// that loop with a deliberately small buffer against a multi-chunk value
-// (see docs/protocol-notes.md's Simple LOB section).
+// BYTE/TEXT values need a second round trip, since the row only holds the
+// descriptor. `state` is null for SQLBindCol (one-shot, truncating) and
+// persistent for SQLGetData, so repeated calls continue where they left off.
 SQLRETURN writeSimpleLobColumnValue(OdbcStatement* s, const ifxsqli::ColumnDesc& col, std::span<const std::byte> raw,
                                      SQLSMALLINT targetType, SQLPOINTER targetValuePtr, SQLLEN bufferLength,
                                      SQLLEN* strLenOrIndPtr, LobFetchState* state) {
@@ -184,10 +138,6 @@ SQLRETURN writeSimpleLobColumnValue(OdbcStatement* s, const ifxsqli::ColumnDesc&
         postDriverError(s->diag, "HY000", "malformed simple LOB descriptor");
         return SQL_ERROR;
     }
-    // NULL sentinel: tb_flags (offset 38-39) exactly 1 - see
-    // sqli/types.h's kSimpleLobDescriptorSize doc comment. Checked before
-    // ever touching `state`/the network, same as every other type's NULL
-    // short-circuit.
     if (std::to_integer<unsigned>(raw[38]) == 0 && std::to_integer<unsigned>(raw[39]) == 1) {
         if (strLenOrIndPtr) *strLenOrIndPtr = SQL_NULL_DATA;
         return SQL_SUCCESS;
@@ -217,14 +167,7 @@ SQLRETURN writeSimpleLobColumnValue(OdbcStatement* s, const ifxsqli::ColumnDesc&
     return writeLobBytesFromState(s->diag, st, effectiveType, targetValuePtr, bufferLength, strLenOrIndPtr);
 }
 
-// Smart LOB (BLOB/CLOB) column fetch: the mirror of
-// writeSimpleLobColumnValue above for the other LOB mechanism (see
-// isSmartLobColumn's doc comment). `raw` here is the TUPLE row's own
-// [nullFlag(1)][length(4)][locator(72) if non-null] slice (splitRow in
-// sqli/statement.cpp) - SqliConnection::fetchSmartLob wants that with just
-// the leading null-flag byte stripped (its own doc comment), so the null
-// check happens directly on raw[0] rather than via a type-specific sentinel
-// field the way simple LOBs' tb_flags is.
+// BLOB/CLOB counterpart. `raw` is null flag, length and locator.
 SQLRETURN writeSmartLobColumnValue(OdbcStatement* s, const ifxsqli::ColumnDesc& col, std::span<const std::byte> raw,
                                     SQLSMALLINT targetType, SQLPOINTER targetValuePtr, SQLLEN bufferLength,
                                     SQLLEN* strLenOrIndPtr, LobFetchState* state) {
@@ -261,13 +204,8 @@ SQLRETURN writeSmartLobColumnValue(OdbcStatement* s, const ifxsqli::ColumnDesc& 
     return writeLobBytesFromState(s->diag, st, effectiveType, targetValuePtr, bufferLength, strLenOrIndPtr);
 }
 
-// Shared by SQLFetch's bound-column loop and SQLGetData: writes one cell to
-// an application buffer per the requested C type, posting whichever
-// diagnostic fits the outcome. SQL_C_CHAR/SQL_C_DEFAULT stays on the
-// existing text path (driver/convert.h); every other supported C type
-// (slice 3) goes through driver/convert_native.h. `lobState` is only
-// consulted for BYTE/TEXT/BLOB/CLOB columns - see
-// writeSimpleLobColumnValue's/writeSmartLobColumnValue's doc comments.
+// Writes one cell to an application buffer as the requested C type and posts
+// the matching diagnostic. `lobState` only matters for LOB columns.
 SQLRETURN writeColumnValue(OdbcStatement* s, const ifxsqli::ColumnDesc& col, std::span<const std::byte> raw,
                            SQLSMALLINT targetType, SQLPOINTER targetValuePtr, SQLLEN bufferLength,
                            SQLLEN* strLenOrIndPtr, LobFetchState* lobState = nullptr) {
@@ -317,18 +255,10 @@ SQLRETURN writeColumnValue(OdbcStatement* s, const ifxsqli::ColumnDesc& col, std
 
 namespace {
 
-// SQLExecDirect is implemented as prepare-then-execute, but it must NOT do
-// so by calling the exported SQLPrepare/SQLExecute symbols by name: on ELF
-// platforms, a same-named default-visibility symbol in another loaded
-// shared object (unixODBC's own libodbc.so, which - being a Driver
-// Manager - also exports functions literally named SQLPrepare/SQLExecute/
-// etc.) can interpose on the call, silently redirecting it to the DM's
-// version instead of this driver's own. Confirmed live: an earlier version
-// of this function called SQLPrepare(...)/SQLExecute(...) directly and
-// SQLExecDirect returned SQL_INVALID_HANDLE (-2) every time - the DM's
-// SQLPrepare doesn't understand this driver's raw OdbcStatement* handles.
-// Routing all three entry points through these internal (non-exported)
-// helpers instead sidesteps the whole class of bug.
+// Internal implementations behind the exported entry points. Calling the
+// exported SQLPrepare/SQLExecute by name from inside the driver can bind to the
+// Driver Manager's same-named symbols on ELF platforms, so the driver never
+// calls its own exports.
 SQLRETURN doPrepare(OdbcStatement* s, const std::string& sql) {
     if (!s->conn->connected) {
         postDriverError(s->diag, "08003", "connection is not open");
@@ -346,15 +276,8 @@ SQLRETURN doPrepare(OdbcStatement* s, const std::string& sql) {
     return SQL_SUCCESS;
 }
 
-// Extracts a smart-LOB bind's raw content bytes from an application's
-// SQLBindParameter binding - the value-reading half of what
-// encodeBindParam's SQL_LONGVARBINARY/SQL_LONGVARCHAR branches do for a
-// simple LOB, kept separate here because a smart-LOB bind doesn't produce
-// a BindParam directly - it needs a live SqliConnection::createSmartLob
-// round trip first (see buildBindParams). Accepts the same ValueType
-// pairings encodeBindParam does for those two ParameterTypes: SQL_C_BINARY
-// (or SQL_C_DEFAULT) for SQL_LONGVARBINARY, SQL_C_CHAR (or SQL_C_DEFAULT)
-// for SQL_LONGVARCHAR.
+// The content of a BLOB/CLOB parameter: SQL_C_BINARY for LONGVARBINARY,
+// SQL_C_CHAR for LONGVARCHAR (or SQL_C_DEFAULT for either).
 std::optional<std::vector<std::byte>> smartLobBindContent(const ParamBinding& binding, SQLLEN strLenOrInd) {
     if (binding.parameterType == SQL_LONGVARBINARY &&
         (binding.valueType == SQL_C_BINARY || binding.valueType == SQL_C_DEFAULT)) {
@@ -374,13 +297,8 @@ std::optional<std::vector<std::byte>> smartLobBindContent(const ParamBinding& bi
     return std::nullopt;
 }
 
-// Builds the ordinary-column-bind BindParam for a smart LOB locator
-// SqliConnection::createSmartLob just returned: ifxType=kUdt,
-// ExtendedOwner="informix" (matching BOOLEAN's own ordinary-bind
-// convention - see sqli/types.h's kUdt doc comment), ExtendedTypeName the
-// target column's own "blob"/"clob", data=[4-byte length=72][the 72
-// locator bytes] - confirmed live (tools/ifx_probe, tests/integration/
-// test_smart_lob.cpp).
+// Bind for a freshly created locator: kUdt, owner "informix", the column's
+// type name, then u32 length + 72 bytes.
 ifxsqli::BindParam buildSmartLobBindParam(std::span<const std::byte> locator, const std::string& extendedTypeName) {
     ifxsqli::BindParam p;
     p.ifxType = ifxsqli::ifxtype::kUdt;
@@ -398,25 +316,12 @@ ifxsqli::BindParam buildSmartLobBindParam(std::span<const std::byte> locator, co
     return p;
 }
 
-// Reads each bound parameter's current value (from wherever
-// SQLBindParameter pointed - the application may have changed the pointed-
-// to value between binding and this SQLExecute call, which is expected)
-// and encodes it into a sqli::BindParam list ready for SqliStatement::
-// execute(). Returns SQL_ERROR (with a diagnostic already posted) on a
-// count mismatch or an unsupported ValueType/ParameterType pairing.
+// Reads every bound parameter's current value and encodes it. Returns
+// SQL_ERROR with a diagnostic on a count or type mismatch.
 //
-// Parameters #i targeting a smart LOB (BLOB/CLOB) column - per
-// s->stmt->paramDescs()[i-1], the real DESCRIBE-sourced type this
-// driver's own SQLDescribeParam also reports - are dispatched here to
-// SqliConnection::createSmartLob rather than encodeBindParam's ordinary
-// SQL_LONGVARBINARY/SQL_LONGVARCHAR path: ODBC gives no way to tell a
-// smart-LOB bind target apart from a simple-LOB one at SQLBindParameter
-// time (sqlTypeFor collapses both to the same SQL_LONGVARBINARY/
-// SQL_LONGVARCHAR - see driver/statement.cpp's sqlTypeFor), so this
-// driver resolves the ambiguity itself via the target column's real
-// paramDescs() type, per the project's decision to build this on real
-// SQLDescribeParam/SQLNumParams support rather than SQL-text sniffing or
-// a caller-side escape hatch.
+// ODBC can't tell a BLOB/CLOB target from BYTE/TEXT at bind time, so the
+// DESCRIBE parameter types decide: smart-LOB targets are created with
+// createSmartLob first and bound by locator.
 std::optional<std::vector<ifxsqli::BindParam>> buildBindParams(OdbcStatement* s) {
     const std::size_t expected = s->stmt->paramCount();
     if (expected == 0) return std::vector<ifxsqli::BindParam>{};
@@ -440,20 +345,8 @@ std::optional<std::vector<ifxsqli::BindParam>> buildBindParams(OdbcStatement* s)
         const auto& binding = it->second;
         bool isNull = binding.strLenOrIndPtr && *binding.strLenOrIndPtr == SQL_NULL_DATA;
 
-        // If paramDescs() is empty or too short for this parameter -
-        // confirmed live it's reliably populated for the "insert into
-        // <table> (...) values (?, ...)" shape this driver supports (see
-        // parseInsertTableName's own doc comment for the scope this is
-        // tied to), but not proven for every statement shape a caller
-        // might prepare - paramDesc is null and this falls through to the
-        // ordinary encodeBindParam path below, which encodes a
-        // SQL_LONGVARBINARY/SQL_LONGVARCHAR bind as a *simple* LOB
-        // (kByte/kText). That's not silent data corruption: a simple-LOB
-        // placeholder's wire shape (kByte/kText, a 56-byte descriptor) is
-        // fundamentally incompatible with what a smart-LOB column's
-        // SQ_BIND expects (kUdt, a 76-byte locator payload), so the server
-        // rejects the mismatch with a type error rather than accepting
-        // wrong bytes - a loud failure, not a quiet one.
+        // Without a parameter description this falls back to a BYTE/TEXT bind,
+        // which the server rejects for a smart-LOB column rather than accepting.
         const ifxsqli::ColumnDesc* paramDesc = (i - 1 < paramDescs.size()) ? &paramDescs[i - 1] : nullptr;
         bool isSmartLobTarget = paramDesc && isSmartLobColumn(*paramDesc) &&
                                  (binding.parameterType == SQL_LONGVARBINARY ||
@@ -461,13 +354,7 @@ std::optional<std::vector<ifxsqli::BindParam>> buildBindParams(OdbcStatement* s)
 
         if (isSmartLobTarget) {
             if (isNull) {
-                // Same "real target type, not a placeholder" convention as
-                // the ordinary NULL path below - a smart LOB's plain wire
-                // type (kBoolean, shared with real BOOLEAN) plus its
-                // ExtendedTypeName is what tells a fetched NULL smart LOB
-                // apart from a NULL BOOLEAN elsewhere in this driver, so a
-                // NULL bind needs the same identity even though it carries
-                // no locator.
+                // A NULL smart LOB still carries its real type and name.
                 ifxsqli::BindParam p;
                 p.ifxType = ifxsqli::ifxtype::kBoolean;
                 p.isNull = true;
@@ -501,15 +388,6 @@ std::optional<std::vector<ifxsqli::BindParam>> buildBindParams(OdbcStatement* s)
         }
 
         if (isNull) {
-            // SQ_BIND's ifxType field should be the target column's real
-            // type, not a placeholder, per the decompiled JDBC reference's
-            // sendBind() (see ifxTypeForParameterType's doc comment) - it
-            // is never hardcoded to CHAR/type-0 for a NULL there. Leaving
-            // this defaulted to 0 (kChar/CHAR) regardless of the bound
-            // ParameterType matched the reference's shape less closely,
-            // though it was never independently shown live to misbehave
-            // (see ifxTypeForParameterType's doc comment for why: nothing
-            // exercises SQLBindParameter through the ODBC surface yet).
             auto ifxType = ifxTypeForParameterType(binding.parameterType);
             if (!ifxType) {
                 postDriverError(s->diag, "HYC00",
@@ -520,12 +398,7 @@ std::optional<std::vector<ifxsqli::BindParam>> buildBindParams(OdbcStatement* s)
             ifxsqli::BindParam p;
             p.ifxType = *ifxType;
             p.isNull = true;
-            // Extended types (currently just BOOLEAN) need their owner/name
-            // fields even for a NULL bind - confirmed live that omitting
-            // them hangs the connection (see BindParam's doc comment).
-            // encodeBindParam's non-NULL branches set these themselves;
-            // this NULL path builds the BindParam directly, so it has to
-            // set them too.
+            // Extended types need owner and name even when NULL.
             if (*ifxType == ifxsqli::ifxtype::kBooleanBindType) {
                 p.extendedOwnerName = "informix";
                 p.extendedTypeName = "boolean";
@@ -552,11 +425,8 @@ SQLRETURN doExecute(OdbcStatement* s) {
         postDriverError(s->diag, "HY010", "function sequence error: statement is not prepared");
         return SQL_ERROR;
     }
-    // Lazily opens a transaction on the first statement since the last
-    // commit/rollback/connect, matching ODBC's manual-commit contract: the
-    // application never calls anything to *start* a transaction, only
-    // SQLEndTran to end one - see driver/handles.h's transactionOpen doc
-    // comment for the other three places this state gets resolved.
+    // Under manual commit, the first statement after connect or SQLEndTran
+    // starts the transaction.
     if (s->conn->autoCommit == SQL_AUTOCOMMIT_OFF && !s->conn->transactionOpen) {
         auto begin = s->conn->sqli->beginTransaction();
         if (!begin) {
@@ -662,18 +532,7 @@ IFXODBC_EXPORT SQLRETURN SQL_API SQLNumParams(SQLHSTMT StatementHandle, SQLSMALL
     return SQL_SUCCESS;
 }
 
-// The mirror image of SQLDescribeCol, for input "?" parameters instead of
-// output columns - built on SqliStatement::paramDescs() (DESCRIBE's own
-// per-parameter reply data, already parsed for the SELECT-output-column
-// case, just not previously exposed for this one), per this project's
-// decision to solve smart-LOB bind-target disambiguation the ODBC-
-// idiomatic way (real parameter metadata) rather than SQL-text sniffing
-// or a caller-side escape hatch. Reuses sqlTypeFor/columnSizeFor/
-// decimalDigitsFor unchanged - they already take a ColumnDesc, and
-// already handle isSmartLobColumn correctly (that check was written for
-// the fetch side, but a described smart-LOB parameter's ColumnDesc has
-// the same ifxType/extendedTypeName shape a fetched smart-LOB column's
-// does).
+// SQLDescribeParam, from DESCRIBE's parameter records.
 IFXODBC_EXPORT SQLRETURN SQL_API SQLDescribeParam(SQLHSTMT StatementHandle, SQLUSMALLINT ParameterNumber,
                                     SQLSMALLINT* DataTypePtr, SQLULEN* ParameterSizePtr,
                                     SQLSMALLINT* DecimalDigitsPtr, SQLSMALLINT* NullablePtr) {
@@ -700,14 +559,7 @@ IFXODBC_EXPORT SQLRETURN SQL_API SQLDescribeParam(SQLHSTMT StatementHandle, SQLU
 
 namespace {
 
-// Shared by SQLColAttribute (ODBC3) and SQLColAttributes (the ODBC2 legacy
-// name some clients - isql included - still call; same parameter shapes,
-// and the field-identifier constants used here are the ones common to
-// both). Kept as an internal (non-exported) helper for the same reason
-// doPrepare/doExecute are: an exported function calling another exported
-// same-named symbol risks ELF interposition from the Driver Manager's own
-// same-named export - see that comment for the concrete failure this
-// caused elsewhere in this file.
+// Shared by SQLColAttribute and its ODBC 2 name SQLColAttributes.
 SQLRETURN doColAttribute(OdbcStatement* s, SQLUSMALLINT ColumnNumber, SQLUSMALLINT FieldIdentifier,
                           SQLPOINTER CharacterAttributePtr, SQLSMALLINT BufferLength, SQLSMALLINT* StringLengthPtr,
                           SQLLEN* NumericAttributePtr) {
@@ -725,19 +577,8 @@ SQLRETURN doColAttribute(OdbcStatement* s, SQLUSMALLINT ColumnNumber, SQLUSMALLI
     switch (FieldIdentifier) {
         case SQL_DESC_NAME:
         case SQL_COLUMN_NAME:
-        // SQL_DESC_LABEL is #defined as SQL_COLUMN_LABEL (same numeric value,
-        // 18) on this SDK, so only one case label is listed here (a second
-        // would be a duplicate-case error, same situation as
-        // SQL_DESC_DISPLAY_SIZE/SQL_COLUMN_DISPLAY_SIZE above). This is the
-        // display label a client uses for a column header (distinct from
-        // SQL_DESC_NAME when a query uses an alias/expression - we don't
-        // track aliases separately yet, so the base column name is a
-        // correct answer either way). Added because isql's tabular header
-        // printer was showing blank headers despite SQLDescribeCol/
-        // SQL_DESC_NAME both returning the correct name when called
-        // directly - the most likely explanation is isql asks for this
-        // field instead, which previously fell through to the unsupported-
-        // field default (SQL_ERROR/HYC00).
+        // SQL_DESC_LABEL == SQL_COLUMN_LABEL. isql reads it for column headers.
+        // Aliases aren't tracked separately, so this is the column name.
         case SQL_COLUMN_LABEL: {
             auto len = static_cast<SQLSMALLINT>(col.name.size());
             auto toCopy =
@@ -755,9 +596,7 @@ SQLRETURN doColAttribute(OdbcStatement* s, SQLUSMALLINT ColumnNumber, SQLUSMALLI
             return SQL_SUCCESS;
         case SQL_DESC_LENGTH:
         case SQL_COLUMN_LENGTH:
-        // SQL_DESC_DISPLAY_SIZE is #defined as SQL_COLUMN_DISPLAY_SIZE (same
-        // numeric value) on this SDK - listed once to avoid a duplicate
-        // case error; the two names are simply the ODBC3/2.x aliases.
+        // SQL_DESC_DISPLAY_SIZE == SQL_COLUMN_DISPLAY_SIZE.
         case SQL_COLUMN_DISPLAY_SIZE:
             if (NumericAttributePtr) *NumericAttributePtr = static_cast<SQLLEN>(columnSizeFor(col));
             return SQL_SUCCESS;
@@ -787,12 +626,7 @@ IFXODBC_EXPORT SQLRETURN SQL_API SQLColAttribute(SQLHSTMT StatementHandle, SQLUS
                           NumericAttributePtr);
 }
 
-// ODBC 2.x legacy name for the same function, same parameter shapes except
-// pfDesc is a plain SQLLEN* on this SDK (matching NumericAttributePtr
-// exactly) - still called by some clients (confirmed: isql prints blank
-// column headers without this, even though SQLDescribeCol/SQLColAttribute
-// both return the correct name when called directly - see
-// tools/odbc_dm_probe, which exercises SQLDescribeCol successfully).
+// ODBC 2 name, still used by isql.
 IFXODBC_EXPORT SQLRETURN SQL_API SQLColAttributes(SQLHSTMT hstmt, SQLUSMALLINT icol, SQLUSMALLINT fDescType,
                                     SQLPOINTER rgbDesc, SQLSMALLINT cbDescMax, SQLSMALLINT* pcbDesc,
                                     SQLLEN* pfDesc) {
@@ -802,19 +636,8 @@ IFXODBC_EXPORT SQLRETURN SQL_API SQLColAttributes(SQLHSTMT hstmt, SQLUSMALLINT i
     return doColAttribute(s, icol, fDescType, rgbDesc, cbDescMax, pcbDesc, pfDesc);
 }
 
-// Phase 5: SQL_INTEGER/SQL_SMALLINT/SQL_BIGINT/SQL_CHAR "?" parameters are
-// supported so far - see driver/bind_encode.h for what's still missing
-// (VARCHAR/DATE/DECIMAL/DATETIME). Values aren't read here at all:
-// SQLBindParameter only records where to read from later
-// (ParameterValuePtr/StrLen_or_IndPtr), matching ODBC's late-binding
-// semantics (the application may change the pointed-to value any number of
-// times before SQLExecute actually reads it) - the same pattern
-// SQLBindCol already uses for output columns. ColumnSize/DecimalDigits are
-// captured but unused by every MVP-8 type - CHAR's SQ_BIND framing is
-// self-describing so this driver doesn't need them there (see
-// sqli/types.h's encodeChar) - INTERVAL is the one type that does (see
-// encodeBindParam's SQL_INTERVAL_* branch): its leading field width has no
-// other source at bind time.
+// Records where to read the value; it's read at execute time, as ODBC's
+// deferred binding requires.
 IFXODBC_EXPORT SQLRETURN SQL_API SQLBindParameter(SQLHSTMT StatementHandle, SQLUSMALLINT ParameterNumber,
                                     SQLSMALLINT /*InputOutputType*/, SQLSMALLINT ValueType, SQLSMALLINT ParameterType,
                                     SQLULEN ColumnSize, SQLSMALLINT DecimalDigits, SQLPOINTER ParameterValuePtr,
@@ -842,12 +665,8 @@ IFXODBC_EXPORT SQLRETURN SQL_API SQLBindCol(SQLHSTMT StatementHandle, SQLUSMALLI
         s->boundColumns.erase(ColumnNumber);
         return SQL_SUCCESS;
     }
-    // SQL_C_BINARY is allowed here alongside SQL_C_CHAR/SQL_C_DEFAULT (not
-    // folded into isNativeTargetType, which is specifically
-    // driver/convert_native.cpp's own native numeric/date dispatch) - only
-    // meaningful for a simple LOB (BYTE) column; requesting it against any
-    // other column type is rejected later, in writeColumnValue, the same
-    // way every other type-mismatched C target type already is.
+    // SQL_C_BINARY is accepted here for BYTE columns; writeColumnValue rejects it
+    // for anything else.
     if (TargetType != SQL_C_CHAR && TargetType != SQL_C_DEFAULT && TargetType != SQL_C_BINARY &&
         !isNativeTargetType(TargetType)) {
         postDriverError(s->diag, "HYC00", "SQLBindCol: unsupported C target type");
@@ -877,8 +696,6 @@ IFXODBC_EXPORT SQLRETURN SQL_API SQLFetch(SQLHSTMT StatementHandle) {
         return SQL_NO_DATA;
     }
     s->currentRow = std::move(*row);
-    // A new row means any simple-LOB SQLGetData resumable state from the
-    // previous row is stale - see LobFetchState's doc comment.
     s->lobFetchState.clear();
 
     bool anyInfo = false;
@@ -913,13 +730,7 @@ IFXODBC_EXPORT SQLRETURN SQL_API SQLGetData(SQLHSTMT StatementHandle, SQLUSMALLI
         return SQL_ERROR;
     }
 
-    // Simple LOB (BYTE/TEXT) and smart LOB (BLOB/CLOB) columns get a
-    // persistent, per-column resumable fetch state so repeated SQLGetData
-    // calls on the same column (the standard ODBC idiom for pulling a large
-    // value through a small buffer) continue from where the previous call
-    // left off, rather than re-fetching/re-copying from the start - see
-    // LobFetchState's doc comment. Every other column type ignores this
-    // (writeColumnValue only consults it for kByte/kText/isSmartLobColumn).
+    // LOB columns keep per-column state so repeated SQLGetData calls continue.
     const auto& col = cols[ColumnNumber - 1];
     LobFetchState* lobState = nullptr;
     if (col.ifxType == ifxsqli::ifxtype::kByte || col.ifxType == ifxsqli::ifxtype::kText || isSmartLobColumn(col)) {
@@ -953,7 +764,7 @@ IFXODBC_EXPORT SQLRETURN SQL_API SQLFreeStmt(SQLHSTMT StatementHandle, SQLUSMALL
             s->paramBindings.clear();
             return SQL_SUCCESS;
         case SQL_DROP:
-            delete s; // equivalent to SQLFreeHandle(SQL_HANDLE_STMT, ...) per spec
+            delete s;
             return SQL_SUCCESS;
         default:
             postDriverError(s->diag, "HY092", "invalid SQLFreeStmt option");
@@ -966,12 +777,7 @@ IFXODBC_EXPORT SQLRETURN SQL_API SQLRowCount(SQLHSTMT StatementHandle, SQLLEN* R
     if (!s) return SQL_INVALID_HANDLE;
     s->diag.clear();
     if (RowCountPtr) {
-        // A statement with output columns is SELECT-shaped: SQ_DONE's row
-        // count there is the cursor-open acknowledgement, not a real row
-        // count, and ODBC leaves SQLRowCount's value implementation-defined
-        // for SELECT anyway, so -1 ("unknown") is returned. For INSERT/
-        // UPDATE/DELETE (no output columns), sqli/statement.cpp's
-        // SqliStatement::rowCount() carries the real SQ_DONE value.
+        // -1 for a SELECT, whose DONE count is just the cursor-open acknowledgement.
         *RowCountPtr = (s->stmt && s->stmt->columns().empty())
                            ? static_cast<SQLLEN>(s->stmt->rowCount())
                            : -1;

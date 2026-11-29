@@ -1,7 +1,3 @@
-// SQLAllocHandle / SQLFreeHandle: the entry points every ODBC session
-// starts and ends with, for all three handle types this driver supports so
-// far (ENV, DBC, STMT - SQL_HANDLE_DESC is not implemented, per the Phase 4
-// slice 1 MVP scope in the plan).
 
 #include "driver/handles.h"
 
@@ -31,7 +27,7 @@ IFXODBC_EXPORT SQLRETURN SQL_API SQLAllocHandle(SQLSMALLINT HandleType, SQLHANDL
         }
         default:
             *OutputHandlePtr = SQL_NULL_HANDLE;
-            return SQL_ERROR; // SQL_HANDLE_DESC and anything else: not yet supported
+            return SQL_ERROR;  // SQL_HANDLE_DESC is not supported
     }
 }
 

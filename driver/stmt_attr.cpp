@@ -1,10 +1,5 @@
-// SQLSetStmtAttr/SQLGetStmtAttr: many ODBC clients (isql included) set a
-// handful of routine statement attributes before executing anything (e.g.
-// SQL_ATTR_ROW_ARRAY_SIZE, cursor type) even for the simplest single-row
-// fetch. This driver doesn't act on any of them yet (no scrollable
-// cursors, no row-array batching - forward-only, one-row-at-a-time fetch
-// only, per the Phase 4 MVP scope), so they're round-tripped rather than
-// rejected, matching SQLSetConnectAttr's rationale in driver/connect.cpp.
+// Statement attributes. Cursors are forward-only with one-row fetches, so
+// attributes are accepted and reported back but not acted on.
 
 #include "driver/handles.h"
 
@@ -26,9 +21,6 @@ IFXODBC_EXPORT SQLRETURN SQL_API SQLGetStmtAttr(SQLHSTMT StatementHandle, SQLINT
     if (!s) return SQL_INVALID_HANDLE;
     s->diag.clear();
 
-    // The two attributes worth a real answer even before slice 3's fuller
-    // attribute support: cursor type and row array size, both fixed at
-    // "forward-only, one row" for this driver's current scope.
     switch (Attribute) {
         case SQL_ATTR_CURSOR_TYPE:
             if (ValuePtr) *static_cast<SQLULEN*>(ValuePtr) = SQL_CURSOR_FORWARD_ONLY;
@@ -39,14 +31,12 @@ IFXODBC_EXPORT SQLRETURN SQL_API SQLGetStmtAttr(SQLHSTMT StatementHandle, SQLINT
             if (StringLengthPtr) *StringLengthPtr = sizeof(SQLULEN);
             return SQL_SUCCESS;
         default:
-            return SQL_SUCCESS; // unrecognized-but-tolerated, see file comment
+            return SQL_SUCCESS;
     }
 }
 
 IFXODBC_EXPORT SQLRETURN SQL_API SQLCancel(SQLHSTMT StatementHandle) {
-    // No asynchronous execution or separate cancel thread exists yet -
-    // accepted as a no-op success, since this driver's calls are already
-    // synchronous/blocking by the time SQLCancel could plausibly be called.
+    // Calls are synchronous, so there is never anything in flight to cancel.
     return static_cast<OdbcStatement*>(StatementHandle) ? SQL_SUCCESS : SQL_INVALID_HANDLE;
 }
 

@@ -1,6 +1,3 @@
-// SQLGetDiagRec / SQLGetDiagField: every handle type shares the same
-// DiagQueue implementation (see driver/handles.h), so these just dispatch
-// to whichever handle's queue the caller asked about.
 
 #include "driver/handles.h"
 
@@ -35,11 +32,8 @@ IFXODBC_EXPORT SQLRETURN SQL_API SQLGetDiagRec(SQLSMALLINT HandleType, SQLHANDLE
     return diag->getDiagRec(RecNumber, SQLState, NativeErrorPtr, MessageText, BufferLength, TextLengthPtr);
 }
 
-// Minimal SQLGetDiagField: only the two header fields (SQL_DIAG_NUMBER,
-// SQL_DIAG_RETURNCODE) that don't require per-record iteration. Full
-// per-record field support (SQL_DIAG_SQLSTATE, SQL_DIAG_MESSAGE_TEXT, etc.
-// individually rather than via SQLGetDiagRec) is deferred - most ODBC
-// clients, including isql, only use SQLGetDiagRec.
+// Header fields only (SQL_DIAG_NUMBER, SQL_DIAG_RETURNCODE). Record fields
+// are available through SQLGetDiagRec.
 IFXODBC_EXPORT SQLRETURN SQL_API SQLGetDiagField(SQLSMALLINT HandleType, SQLHANDLE Handle, SQLSMALLINT /*RecNumber*/,
                                    SQLSMALLINT DiagIdentifier, SQLPOINTER DiagInfoPtr, SQLSMALLINT /*BufferLength*/,
                                    SQLSMALLINT* StringLengthPtr) {

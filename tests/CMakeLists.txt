@@ -2,12 +2,17 @@ include(FetchContent)
 FetchContent_Declare(
   doctest
   GIT_REPOSITORY https://github.com/doctest/doctest.git
-  GIT_TAG v2.4.11
+  GIT_TAG v2.4.12
+  SYSTEM
 )
-# doctest 2.4.11's own CMakeLists predates CMake's minimum-required floor.
 set(CMAKE_POLICY_VERSION_MINIMUM 3.5)
 FetchContent_MakeAvailable(doctest)
 unset(CMAKE_POLICY_VERSION_MINIMUM)
+
+# doctest's TEST_CASE macros expand to __COUNTER__, which -Wpedantic flags.
+if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+  add_compile_options(-Wno-c2y-extensions)
+endif()
 
 add_subdirectory(sqli)
 add_subdirectory(driver)

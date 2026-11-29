@@ -203,8 +203,8 @@ void writeBindBlock(ByteWriter& w, const std::vector<BindParam>& params) {
     }
 }
 
-// Counts "?" markers, skipping quoted literals and the three Informix comment
-// forms (--, {...} and /*...*/).
+} // namespace
+
 std::size_t countParamMarkers(std::string_view sql) {
     std::size_t count = 0;
     for (std::size_t i = 0; i < sql.size(); ++i) {
@@ -231,8 +231,6 @@ std::size_t countParamMarkers(std::string_view sql) {
     }
     return count;
 }
-
-} // namespace
 
 std::expected<SqliStatement, Error> SqliStatement::prepare(SqliConnection& conn, const std::string& sql) {
     SqliStatement stmt(conn);

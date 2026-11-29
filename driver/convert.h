@@ -1,11 +1,6 @@
 #pragma once
 
-// Converts one fetched column's raw bytes to text, for the Phase 4 slice 2
-// SQL_C_CHAR-only conversion path (see the plan): every MVP scalar type
-// either already has a string form (VARCHAR, CHAR, DECIMAL) or trivially
-// gets one here (integers via std::to_string, DATE/DATETIME via their own
-// formatting). Native C-type conversions (SQL_C_SLONG, SQL_DATE_STRUCT,
-// etc.) are Phase 4 slice 3's job, not this one's.
+// Renders a fetched column as text, for SQL_C_CHAR and SQL_C_DEFAULT.
 
 #include "sqli/error.h"
 #include "sqli/statement.h"
