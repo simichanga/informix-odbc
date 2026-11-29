@@ -1,12 +1,4 @@
-# Reference material only - never commit IBM's jar or decompiled output
-jdbc-4.50.10.jar
-/decompiled/
-/scratch_jar/
-
-# Build outputs
-/build/
-/build-linux/
-/build-wsl/
+/build*/
 /out/
 *.obj
 *.o
@@ -16,21 +8,11 @@ jdbc-4.50.10.jar
 *.pdb
 *.ilk
 
-# ifx-agent: CMake-generated C++ protobuf/gRPC code lives under build-wsl/
-# (already ignored above); the Go test client's generated stubs and its
-# built binary are regenerated from agent/ifx_agent.proto - see STATUS.md's
-# integration-mechanism section for the exact protoc/go build commands.
 /agent/testclient/pb/
 /agent/testclient/testclient
 
-# Stray Claude Code terminal transcripts dropped at repo root
-*-this-session-is-being-continued-from-a-previous-c.txt
-
-# Generated API docs - built by .github/workflows/docs.yml and deployed
-# to GitHub Pages, not committed. Run "doxygen Doxyfile" to build locally.
 /docs/doxygen/
 
-# Editors / OS
 .vs/
 .vscode/
 *.user
