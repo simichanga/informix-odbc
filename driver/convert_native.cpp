@@ -18,10 +18,8 @@ bool isIntegerFamily(int ifxType) {
         case ifxtype::kInteger:
         case ifxtype::kSerial:
         case ifxtype::kBigInt:
-        case ifxtype::kBigSerial:
-            return true;
-        default:
-            return false;
+        case ifxtype::kBigSerial: return true;
+        default: return false;
     }
 }
 
@@ -111,16 +109,14 @@ bool isNativeTargetType(SQLSMALLINT targetType) {
         case SQL_C_TYPE_DATE:
         case SQL_C_DATE:
         case SQL_C_TYPE_TIMESTAMP:
-        case SQL_C_TIMESTAMP:
-            return true;
-        default:
-            return false;
+        case SQL_C_TIMESTAMP: return true;
+        default: return false;
     }
 }
 
 std::expected<NativeConvertResult, Error> writeNativeCell(const ColumnDesc& col, std::span<const std::byte> raw,
-                                                           SQLSMALLINT targetType, SQLPOINTER targetValuePtr,
-                                                           SQLLEN /*bufferLength*/, SQLLEN* strLenOrIndPtr) {
+                                                          SQLSMALLINT targetType, SQLPOINTER targetValuePtr,
+                                                          SQLLEN /*bufferLength*/, SQLLEN* strLenOrIndPtr) {
     switch (targetType) {
         case SQL_C_SSHORT:
         case SQL_C_SHORT:
@@ -137,13 +133,9 @@ std::expected<NativeConvertResult, Error> writeNativeCell(const ColumnDesc& col,
             NativeConvertStatus status;
             switch (targetType) {
                 case SQL_C_SSHORT:
-                case SQL_C_SHORT:
-                    status = writeIntegral<SQLSMALLINT>(**v, targetValuePtr, strLenOrIndPtr);
-                    break;
+                case SQL_C_SHORT: status = writeIntegral<SQLSMALLINT>(**v, targetValuePtr, strLenOrIndPtr); break;
                 case SQL_C_SLONG:
-                case SQL_C_LONG:
-                    status = writeIntegral<SQLINTEGER>(**v, targetValuePtr, strLenOrIndPtr);
-                    break;
+                case SQL_C_LONG: status = writeIntegral<SQLINTEGER>(**v, targetValuePtr, strLenOrIndPtr); break;
                 default: // SQL_C_SBIGINT
                     status = writeIntegral<SQLBIGINT>(**v, targetValuePtr, strLenOrIndPtr);
                     break;
@@ -200,8 +192,7 @@ std::expected<NativeConvertResult, Error> writeNativeCell(const ColumnDesc& col,
             if (strLenOrIndPtr) *strLenOrIndPtr = sizeof(SQL_TIMESTAMP_STRUCT);
             return NativeConvertResult{NativeConvertStatus::kOk};
         }
-        default:
-            return NativeConvertResult{NativeConvertStatus::kUnsupported};
+        default: return NativeConvertResult{NativeConvertStatus::kUnsupported};
     }
 }
 

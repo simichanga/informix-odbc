@@ -34,7 +34,7 @@ public:
     /// the system CA store and `host`. TLS is available on non-Windows builds
     /// only.
     [[nodiscard]] static std::expected<TcpSocket, Error> connect(const std::string& host, int port,
-                                                                   bool useTls = false);
+                                                                 bool useTls = false);
 
     [[nodiscard]] std::expected<void, Error> writeAll(std::span<const std::byte> data);
     [[nodiscard]] std::expected<void, Error> readExact(std::span<std::byte> out);

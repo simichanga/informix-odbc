@@ -65,52 +65,48 @@ std::optional<T> unwrap(const char* label, std::expected<std::optional<T>, Error
         return false;
     }
 
-    if (auto r = conn->executeCommand(
-            "create table type_probe ("
-            "  id serial not null, col_smallint smallint, col_integer integer,"
-            "  col_bigint bigint, col_char char(10), col_varchar varchar(32),"
-            "  col_decimal decimal(10,2), col_date date,"
-            "  col_datetime datetime year to second, col_boolean boolean,"
-            "  col_float float, col_smallfloat smallfloat)");
+    if (auto r = conn->executeCommand("create table type_probe ("
+                                      "  id serial not null, col_smallint smallint, col_integer integer,"
+                                      "  col_bigint bigint, col_char char(10), col_varchar varchar(32),"
+                                      "  col_decimal decimal(10,2), col_date date,"
+                                      "  col_datetime datetime year to second, col_boolean boolean,"
+                                      "  col_float float, col_smallfloat smallfloat)");
         !r) {
         std::fprintf(stderr, "create table failed: %s\n", r.error().message.c_str());
         return false;
     }
 
-    if (auto r = conn->executeCommand(
-            "insert into type_probe (col_smallint, col_integer, col_bigint, col_char,"
-            " col_varchar, col_decimal, col_date, col_datetime, col_boolean, col_float,"
-            " col_smallfloat) values (12345, 1234567890,"
-            " 123456789012345, 'hello', 'world varchar', 12345.67, DATE('2026-07-29'),"
-            " DATETIME(2026-07-29 12:34:56) YEAR TO SECOND, 't', 3.14159, 2.5)");
+    if (auto r = conn->executeCommand("insert into type_probe (col_smallint, col_integer, col_bigint, col_char,"
+                                      " col_varchar, col_decimal, col_date, col_datetime, col_boolean, col_float,"
+                                      " col_smallfloat) values (12345, 1234567890,"
+                                      " 123456789012345, 'hello', 'world varchar', 12345.67, DATE('2026-07-29'),"
+                                      " DATETIME(2026-07-29 12:34:56) YEAR TO SECOND, 't', 3.14159, 2.5)");
         !r) {
         std::fprintf(stderr, "insert (positive row) failed: %s\n", r.error().message.c_str());
         return false;
     }
-    if (auto r = conn->executeCommand(
-            "insert into type_probe (col_smallint, col_integer, col_bigint, col_char,"
-            " col_varchar, col_decimal, col_date, col_datetime, col_boolean, col_float,"
-            " col_smallfloat) values (-12345, -2147483000,"
-            " -123456789012345, 'ab', 'x', -99.99, DATE('2000-01-01'),"
-            " DATETIME(2000-01-01 00:00:00) YEAR TO SECOND, 'f', -0.001, -100.25)");
+    if (auto r = conn->executeCommand("insert into type_probe (col_smallint, col_integer, col_bigint, col_char,"
+                                      " col_varchar, col_decimal, col_date, col_datetime, col_boolean, col_float,"
+                                      " col_smallfloat) values (-12345, -2147483000,"
+                                      " -123456789012345, 'ab', 'x', -99.99, DATE('2000-01-01'),"
+                                      " DATETIME(2000-01-01 00:00:00) YEAR TO SECOND, 'f', -0.001, -100.25)");
         !r) {
         std::fprintf(stderr, "insert (negative row) failed: %s\n", r.error().message.c_str());
         return false;
     }
-    if (auto r = conn->executeCommand(
-            "insert into type_probe (col_smallint, col_integer, col_bigint, col_char,"
-            " col_varchar, col_decimal, col_date, col_datetime, col_boolean, col_float,"
-            " col_smallfloat) values (null, null, null,"
-            " null, null, null, null, null, null, null, null)");
+    if (auto r = conn->executeCommand("insert into type_probe (col_smallint, col_integer, col_bigint, col_char,"
+                                      " col_varchar, col_decimal, col_date, col_datetime, col_boolean, col_float,"
+                                      " col_smallfloat) values (null, null, null,"
+                                      " null, null, null, null, null, null, null, null)");
         !r) {
         std::fprintf(stderr, "insert (NULL row) failed: %s\n", r.error().message.c_str());
         return false;
     }
 
-    auto stmt = SqliStatement::prepare(*conn,
-        "select id, col_smallint, col_integer, col_bigint, col_char, col_varchar,"
-        " col_decimal, col_date, col_datetime, col_boolean, col_float, col_smallfloat"
-        " from type_probe order by id");
+    auto stmt =
+        SqliStatement::prepare(*conn, "select id, col_smallint, col_integer, col_bigint, col_char, col_varchar,"
+                                      " col_decimal, col_date, col_datetime, col_boolean, col_float, col_smallfloat"
+                                      " from type_probe order by id");
     if (!stmt) {
         std::fprintf(stderr, "prepare failed: %s\n", stmt.error().message.c_str());
         return false;
@@ -139,8 +135,7 @@ std::optional<T> unwrap(const char* label, std::expected<std::optional<T>, Error
         if (rowNum == 1) {
             checkEq("id", unwrap("id", decodeInteger(r[0])), std::optional<std::int32_t>(1));
             checkEq("col_smallint", unwrap("col_smallint", decodeSmallInt(r[1])), std::optional<std::int16_t>(12345));
-            checkEq("col_integer", unwrap("col_integer", decodeInteger(r[2])),
-                    std::optional<std::int32_t>(1234567890));
+            checkEq("col_integer", unwrap("col_integer", decodeInteger(r[2])), std::optional<std::int32_t>(1234567890));
             checkEq("col_bigint", unwrap("col_bigint", decodeBigInt(r[3])),
                     std::optional<std::int64_t>(123456789012345));
             checkEq("col_char", unwrap("col_char", decodeChar(r[4])), std::optional<std::string>("hello     "));
@@ -167,8 +162,7 @@ std::optional<T> unwrap(const char* label, std::expected<std::optional<T>, Error
             checkEq("col_smallfloat", unwrap("col_smallfloat", decodeSmallFloat(r[11])), std::optional<float>(2.5f));
         } else if (rowNum == 2) {
             checkEq("id", unwrap("id", decodeInteger(r[0])), std::optional<std::int32_t>(2));
-            checkEq("col_smallint", unwrap("col_smallint", decodeSmallInt(r[1])),
-                    std::optional<std::int16_t>(-12345));
+            checkEq("col_smallint", unwrap("col_smallint", decodeSmallInt(r[1])), std::optional<std::int16_t>(-12345));
             checkEq("col_integer", unwrap("col_integer", decodeInteger(r[2])),
                     std::optional<std::int32_t>(-2147483000));
             checkEq("col_bigint", unwrap("col_bigint", decodeBigInt(r[3])),

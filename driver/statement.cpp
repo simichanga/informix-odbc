@@ -67,7 +67,7 @@ SQLSMALLINT sqlTypeFor(const ifxsqli::ColumnDesc& col) {
         case kSmallFloat: return SQL_REAL;
         case kByte: return SQL_LONGVARBINARY;
         case kText: return SQL_LONGVARCHAR;
-        default: return SQL_VARCHAR;  // anything else is rendered as text
+        default: return SQL_VARCHAR; // anything else is rendered as text
     }
 }
 
@@ -84,11 +84,12 @@ SQLULEN columnSizeFor(const ifxsqli::ColumnDesc& col) {
         case kVarchar:
         case kNVarchar: return col.encodedLength;
         case kDecimal: return (col.encodedLength >> 8) & 0xFF;
-        case kDate: return 10;      // "YYYY-MM-DD"
-        case kDatetime: return 19;  // "YYYY-MM-DD HH:MM:SS"
+        case kDate: return 10;     // "YYYY-MM-DD"
+        case kDatetime: return 19; // "YYYY-MM-DD HH:MM:SS"
         case kBoolean: return 1;
-        case kFloat: return 15;      // SQL_DOUBLE's standard COLUMN_SIZE (ODBC spec)
-        case kSmallFloat: return 7;  // SQL_REAL's standard COLUMN_SIZE (ODBC spec)
+        case kFloat: return 15; // SQL_DOUBLE's standard COLUMN_SIZE (ODBC spec)
+        case kSmallFloat:
+            return 7; // SQL_REAL's standard COLUMN_SIZE (ODBC spec)
         // Long types report the conventional "unbounded" size.
         case kByte:
         case kText: return 2147483647;
@@ -103,12 +104,12 @@ SQLSMALLINT decimalDigitsFor(const ifxsqli::ColumnDesc& col) {
 // Hands the next piece of a loaded LOB to the caller, reporting the remaining
 // length.
 SQLRETURN writeLobBytesFromState(DiagQueue& diag, LobFetchState& st, SQLSMALLINT effectiveType,
-                                  SQLPOINTER targetValuePtr, SQLLEN bufferLength, SQLLEN* strLenOrIndPtr) {
+                                 SQLPOINTER targetValuePtr, SQLLEN bufferLength, SQLLEN* strLenOrIndPtr) {
     std::size_t available = st.content.size() - st.offset;
     std::size_t capacity = 0;
     if (bufferLength > 0) {
         capacity = effectiveType == SQL_C_CHAR ? static_cast<std::size_t>(bufferLength) - 1
-                                                : static_cast<std::size_t>(bufferLength);
+                                               : static_cast<std::size_t>(bufferLength);
     }
     std::size_t toCopy = capacity < available ? capacity : available;
     if (targetValuePtr && toCopy > 0) {
@@ -132,8 +133,8 @@ SQLRETURN writeLobBytesFromState(DiagQueue& diag, LobFetchState& st, SQLSMALLINT
 // descriptor. `state` is null for SQLBindCol (one-shot, truncating) and
 // persistent for SQLGetData, so repeated calls continue where they left off.
 SQLRETURN writeSimpleLobColumnValue(OdbcStatement* s, const ifxsqli::ColumnDesc& col, std::span<const std::byte> raw,
-                                     SQLSMALLINT targetType, SQLPOINTER targetValuePtr, SQLLEN bufferLength,
-                                     SQLLEN* strLenOrIndPtr, LobFetchState* state) {
+                                    SQLSMALLINT targetType, SQLPOINTER targetValuePtr, SQLLEN bufferLength,
+                                    SQLLEN* strLenOrIndPtr, LobFetchState* state) {
     if (raw.size() != ifxsqli::kSimpleLobDescriptorSize) {
         postDriverError(s->diag, "HY000", "malformed simple LOB descriptor");
         return SQL_ERROR;
@@ -169,8 +170,8 @@ SQLRETURN writeSimpleLobColumnValue(OdbcStatement* s, const ifxsqli::ColumnDesc&
 
 // BLOB/CLOB counterpart. `raw` is null flag, length and locator.
 SQLRETURN writeSmartLobColumnValue(OdbcStatement* s, const ifxsqli::ColumnDesc& col, std::span<const std::byte> raw,
-                                    SQLSMALLINT targetType, SQLPOINTER targetValuePtr, SQLLEN bufferLength,
-                                    SQLLEN* strLenOrIndPtr, LobFetchState* state) {
+                                   SQLSMALLINT targetType, SQLPOINTER targetValuePtr, SQLLEN bufferLength,
+                                   SQLLEN* strLenOrIndPtr, LobFetchState* state) {
     if (raw.empty()) {
         postDriverError(s->diag, "HY000", "malformed smart LOB column");
         return SQL_ERROR;
@@ -211,11 +212,11 @@ SQLRETURN writeColumnValue(OdbcStatement* s, const ifxsqli::ColumnDesc& col, std
                            SQLLEN* strLenOrIndPtr, LobFetchState* lobState = nullptr) {
     if (col.ifxType == ifxsqli::ifxtype::kByte || col.ifxType == ifxsqli::ifxtype::kText) {
         return writeSimpleLobColumnValue(s, col, raw, targetType, targetValuePtr, bufferLength, strLenOrIndPtr,
-                                          lobState);
+                                         lobState);
     }
     if (isSmartLobColumn(col)) {
         return writeSmartLobColumnValue(s, col, raw, targetType, targetValuePtr, bufferLength, strLenOrIndPtr,
-                                         lobState);
+                                        lobState);
     }
     if (targetType == SQL_C_CHAR || targetType == SQL_C_DEFAULT) {
         auto cell = formatCellAsText(col, raw);
@@ -237,8 +238,7 @@ SQLRETURN writeColumnValue(OdbcStatement* s, const ifxsqli::ColumnDesc& col, std
         }
         switch (r->status) {
             case NativeConvertStatus::kOk:
-            case NativeConvertStatus::kNull:
-                return SQL_SUCCESS;
+            case NativeConvertStatus::kNull: return SQL_SUCCESS;
             case NativeConvertStatus::kOverflow:
                 postDriverError(s->diag, "22003", "numeric value out of range");
                 return SQL_ERROR;
@@ -289,7 +289,7 @@ std::optional<std::vector<std::byte>> smartLobBindContent(const ParamBinding& bi
         (binding.valueType == SQL_C_CHAR || binding.valueType == SQL_C_DEFAULT)) {
         const auto* text = static_cast<const char*>(binding.parameterValuePtr);
         std::string_view s = strLenOrInd == SQL_NTS ? std::string_view(text)
-                                                      : std::string_view(text, static_cast<std::size_t>(strLenOrInd));
+                                                    : std::string_view(text, static_cast<std::size_t>(strLenOrInd));
         std::vector<std::byte> content(s.size());
         std::memcpy(content.data(), s.data(), s.size());
         return content;
@@ -327,8 +327,8 @@ std::optional<std::vector<ifxsqli::BindParam>> buildBindParams(OdbcStatement* s)
     if (expected == 0) return std::vector<ifxsqli::BindParam>{};
     if (s->paramBindings.size() != expected) {
         postDriverError(s->diag, "07002",
-                        "COUNT field incorrect: statement has " + std::to_string(expected) +
-                            " parameter marker(s), " + std::to_string(s->paramBindings.size()) + " bound");
+                        "COUNT field incorrect: statement has " + std::to_string(expected) + " parameter marker(s), " +
+                            std::to_string(s->paramBindings.size()) + " bound");
         return std::nullopt;
     }
 
@@ -348,9 +348,9 @@ std::optional<std::vector<ifxsqli::BindParam>> buildBindParams(OdbcStatement* s)
         // Without a parameter description this falls back to a BYTE/TEXT bind,
         // which the server rejects for a smart-LOB column rather than accepting.
         const ifxsqli::ColumnDesc* paramDesc = (i - 1 < paramDescs.size()) ? &paramDescs[i - 1] : nullptr;
-        bool isSmartLobTarget = paramDesc && isSmartLobColumn(*paramDesc) &&
-                                 (binding.parameterType == SQL_LONGVARBINARY ||
-                                  binding.parameterType == SQL_LONGVARCHAR);
+        bool isSmartLobTarget =
+            paramDesc && isSmartLobColumn(*paramDesc) &&
+            (binding.parameterType == SQL_LONGVARBINARY || binding.parameterType == SQL_LONGVARCHAR);
 
         if (isSmartLobTarget) {
             if (isNull) {
@@ -391,8 +391,7 @@ std::optional<std::vector<ifxsqli::BindParam>> buildBindParams(OdbcStatement* s)
             auto ifxType = ifxTypeForParameterType(binding.parameterType);
             if (!ifxType) {
                 postDriverError(s->diag, "HYC00",
-                                "SQLBindParameter: unsupported ParameterType for NULL parameter #" +
-                                    std::to_string(i));
+                                "SQLBindParameter: unsupported ParameterType for NULL parameter #" + std::to_string(i));
                 return std::nullopt;
             }
             ifxsqli::BindParam p;
@@ -408,7 +407,7 @@ std::optional<std::vector<ifxsqli::BindParam>> buildBindParams(OdbcStatement* s)
         }
         SQLLEN strLenOrInd = binding.strLenOrIndPtr ? *binding.strLenOrIndPtr : SQL_NTS;
         auto encoded = encodeBindParam(binding.valueType, binding.parameterType, binding.parameterValuePtr, strLenOrInd,
-                                        binding.columnSize, binding.decimalDigits);
+                                       binding.columnSize, binding.decimalDigits);
         if (encoded.status != BindEncodeStatus::kOk) {
             postDriverError(s->diag, "HYC00",
                             "SQLBindParameter: unsupported ValueType/ParameterType combination for parameter #" +
@@ -465,7 +464,8 @@ IFXODBC_EXPORT SQLRETURN SQL_API SQLExecute(SQLHSTMT StatementHandle) {
     return doExecute(s);
 }
 
-IFXODBC_EXPORT SQLRETURN SQL_API SQLExecDirect(SQLHSTMT StatementHandle, SQLCHAR* StatementText, SQLINTEGER TextLength) {
+IFXODBC_EXPORT SQLRETURN SQL_API SQLExecDirect(SQLHSTMT StatementHandle, SQLCHAR* StatementText,
+                                               SQLINTEGER TextLength) {
     auto* s = static_cast<OdbcStatement*>(StatementHandle);
     if (!s) return SQL_INVALID_HANDLE;
     s->diag.clear();
@@ -486,9 +486,11 @@ IFXODBC_EXPORT SQLRETURN SQL_API SQLNumResultCols(SQLHSTMT StatementHandle, SQLS
     return SQL_SUCCESS;
 }
 
-IFXODBC_EXPORT SQLRETURN SQL_API SQLDescribeCol(SQLHSTMT StatementHandle, SQLUSMALLINT ColumnNumber, SQLCHAR* ColumnName,
-                                  SQLSMALLINT BufferLength, SQLSMALLINT* NameLengthPtr, SQLSMALLINT* DataTypePtr,
-                                  SQLULEN* ColumnSizePtr, SQLSMALLINT* DecimalDigitsPtr, SQLSMALLINT* NullablePtr) {
+IFXODBC_EXPORT SQLRETURN SQL_API SQLDescribeCol(SQLHSTMT StatementHandle, SQLUSMALLINT ColumnNumber,
+                                                SQLCHAR* ColumnName, SQLSMALLINT BufferLength,
+                                                SQLSMALLINT* NameLengthPtr, SQLSMALLINT* DataTypePtr,
+                                                SQLULEN* ColumnSizePtr, SQLSMALLINT* DecimalDigitsPtr,
+                                                SQLSMALLINT* NullablePtr) {
     auto* s = static_cast<OdbcStatement*>(StatementHandle);
     if (!s) return SQL_INVALID_HANDLE;
     s->diag.clear();
@@ -534,8 +536,8 @@ IFXODBC_EXPORT SQLRETURN SQL_API SQLNumParams(SQLHSTMT StatementHandle, SQLSMALL
 
 // SQLDescribeParam, from DESCRIBE's parameter records.
 IFXODBC_EXPORT SQLRETURN SQL_API SQLDescribeParam(SQLHSTMT StatementHandle, SQLUSMALLINT ParameterNumber,
-                                    SQLSMALLINT* DataTypePtr, SQLULEN* ParameterSizePtr,
-                                    SQLSMALLINT* DecimalDigitsPtr, SQLSMALLINT* NullablePtr) {
+                                                  SQLSMALLINT* DataTypePtr, SQLULEN* ParameterSizePtr,
+                                                  SQLSMALLINT* DecimalDigitsPtr, SQLSMALLINT* NullablePtr) {
     auto* s = static_cast<OdbcStatement*>(StatementHandle);
     if (!s) return SQL_INVALID_HANDLE;
     s->diag.clear();
@@ -561,8 +563,8 @@ namespace {
 
 // Shared by SQLColAttribute and its ODBC 2 name SQLColAttributes.
 SQLRETURN doColAttribute(OdbcStatement* s, SQLUSMALLINT ColumnNumber, SQLUSMALLINT FieldIdentifier,
-                          SQLPOINTER CharacterAttributePtr, SQLSMALLINT BufferLength, SQLSMALLINT* StringLengthPtr,
-                          SQLLEN* NumericAttributePtr) {
+                         SQLPOINTER CharacterAttributePtr, SQLSMALLINT BufferLength, SQLSMALLINT* StringLengthPtr,
+                         SQLLEN* NumericAttributePtr) {
     if (!s->stmt) {
         postDriverError(s->diag, "HY010", "function sequence error: statement is not prepared");
         return SQL_ERROR;
@@ -581,8 +583,7 @@ SQLRETURN doColAttribute(OdbcStatement* s, SQLUSMALLINT ColumnNumber, SQLUSMALLI
         // Aliases aren't tracked separately, so this is the column name.
         case SQL_COLUMN_LABEL: {
             auto len = static_cast<SQLSMALLINT>(col.name.size());
-            auto toCopy =
-                std::min<SQLSMALLINT>(len, static_cast<SQLSMALLINT>(BufferLength > 0 ? BufferLength - 1 : 0));
+            auto toCopy = std::min<SQLSMALLINT>(len, static_cast<SQLSMALLINT>(BufferLength > 0 ? BufferLength - 1 : 0));
             if (CharacterAttributePtr && BufferLength > 0) {
                 std::memcpy(CharacterAttributePtr, col.name.data(), static_cast<std::size_t>(toCopy));
                 static_cast<char*>(CharacterAttributePtr)[toCopy] = '\0';
@@ -608,17 +609,16 @@ SQLRETURN doColAttribute(OdbcStatement* s, SQLUSMALLINT ColumnNumber, SQLUSMALLI
         case SQL_COLUMN_NULLABLE:
             if (NumericAttributePtr) *NumericAttributePtr = col.notNull ? SQL_NO_NULLS : SQL_NULLABLE;
             return SQL_SUCCESS;
-        default:
-            postDriverError(s->diag, "HYC00", "SQLColAttribute field not yet supported");
-            return SQL_ERROR;
+        default: postDriverError(s->diag, "HYC00", "SQLColAttribute field not yet supported"); return SQL_ERROR;
     }
 }
 
 } // namespace
 
-IFXODBC_EXPORT SQLRETURN SQL_API SQLColAttribute(SQLHSTMT StatementHandle, SQLUSMALLINT ColumnNumber, SQLUSMALLINT FieldIdentifier,
-                                   SQLPOINTER CharacterAttributePtr, SQLSMALLINT BufferLength,
-                                   SQLSMALLINT* StringLengthPtr, SQLLEN* NumericAttributePtr) {
+IFXODBC_EXPORT SQLRETURN SQL_API SQLColAttribute(SQLHSTMT StatementHandle, SQLUSMALLINT ColumnNumber,
+                                                 SQLUSMALLINT FieldIdentifier, SQLPOINTER CharacterAttributePtr,
+                                                 SQLSMALLINT BufferLength, SQLSMALLINT* StringLengthPtr,
+                                                 SQLLEN* NumericAttributePtr) {
     auto* s = static_cast<OdbcStatement*>(StatementHandle);
     if (!s) return SQL_INVALID_HANDLE;
     s->diag.clear();
@@ -628,8 +628,8 @@ IFXODBC_EXPORT SQLRETURN SQL_API SQLColAttribute(SQLHSTMT StatementHandle, SQLUS
 
 // ODBC 2 name, still used by isql.
 IFXODBC_EXPORT SQLRETURN SQL_API SQLColAttributes(SQLHSTMT hstmt, SQLUSMALLINT icol, SQLUSMALLINT fDescType,
-                                    SQLPOINTER rgbDesc, SQLSMALLINT cbDescMax, SQLSMALLINT* pcbDesc,
-                                    SQLLEN* pfDesc) {
+                                                  SQLPOINTER rgbDesc, SQLSMALLINT cbDescMax, SQLSMALLINT* pcbDesc,
+                                                  SQLLEN* pfDesc) {
     auto* s = static_cast<OdbcStatement*>(hstmt);
     if (!s) return SQL_INVALID_HANDLE;
     s->diag.clear();
@@ -639,9 +639,10 @@ IFXODBC_EXPORT SQLRETURN SQL_API SQLColAttributes(SQLHSTMT hstmt, SQLUSMALLINT i
 // Records where to read the value; it's read at execute time, as ODBC's
 // deferred binding requires.
 IFXODBC_EXPORT SQLRETURN SQL_API SQLBindParameter(SQLHSTMT StatementHandle, SQLUSMALLINT ParameterNumber,
-                                    SQLSMALLINT /*InputOutputType*/, SQLSMALLINT ValueType, SQLSMALLINT ParameterType,
-                                    SQLULEN ColumnSize, SQLSMALLINT DecimalDigits, SQLPOINTER ParameterValuePtr,
-                                    SQLLEN /*BufferLength*/, SQLLEN* StrLen_or_IndPtr) {
+                                                  SQLSMALLINT /*InputOutputType*/, SQLSMALLINT ValueType,
+                                                  SQLSMALLINT ParameterType, SQLULEN ColumnSize,
+                                                  SQLSMALLINT DecimalDigits, SQLPOINTER ParameterValuePtr,
+                                                  SQLLEN /*BufferLength*/, SQLLEN* StrLen_or_IndPtr) {
     auto* s = static_cast<OdbcStatement*>(StatementHandle);
     if (!s) return SQL_INVALID_HANDLE;
     s->diag.clear();
@@ -656,7 +657,7 @@ IFXODBC_EXPORT SQLRETURN SQL_API SQLBindParameter(SQLHSTMT StatementHandle, SQLU
 }
 
 IFXODBC_EXPORT SQLRETURN SQL_API SQLBindCol(SQLHSTMT StatementHandle, SQLUSMALLINT ColumnNumber, SQLSMALLINT TargetType,
-                              SQLPOINTER TargetValuePtr, SQLLEN BufferLength, SQLLEN* StrLen_or_IndPtr) {
+                                            SQLPOINTER TargetValuePtr, SQLLEN BufferLength, SQLLEN* StrLen_or_IndPtr) {
     auto* s = static_cast<OdbcStatement*>(StatementHandle);
     if (!s) return SQL_INVALID_HANDLE;
     s->diag.clear();
@@ -703,7 +704,7 @@ IFXODBC_EXPORT SQLRETURN SQL_API SQLFetch(SQLHSTMT StatementHandle) {
     for (auto& [colNumber, binding] : s->boundColumns) {
         if (colNumber < 1 || colNumber > cols.size()) continue;
         SQLRETURN rc = writeColumnValue(s, cols[colNumber - 1], (*s->currentRow)[colNumber - 1], binding.targetType,
-                                         binding.targetValuePtr, binding.bufferLength, binding.strLenOrIndPtr);
+                                        binding.targetValuePtr, binding.bufferLength, binding.strLenOrIndPtr);
         if (rc == SQL_ERROR) return SQL_ERROR;
         if (rc == SQL_SUCCESS_WITH_INFO) anyInfo = true;
     }
@@ -711,7 +712,7 @@ IFXODBC_EXPORT SQLRETURN SQL_API SQLFetch(SQLHSTMT StatementHandle) {
 }
 
 IFXODBC_EXPORT SQLRETURN SQL_API SQLGetData(SQLHSTMT StatementHandle, SQLUSMALLINT ColumnNumber, SQLSMALLINT TargetType,
-                              SQLPOINTER TargetValuePtr, SQLLEN BufferLength, SQLLEN* StrLen_or_IndPtr) {
+                                            SQLPOINTER TargetValuePtr, SQLLEN BufferLength, SQLLEN* StrLen_or_IndPtr) {
     auto* s = static_cast<OdbcStatement*>(StatementHandle);
     if (!s) return SQL_INVALID_HANDLE;
     s->diag.clear();
@@ -737,7 +738,7 @@ IFXODBC_EXPORT SQLRETURN SQL_API SQLGetData(SQLHSTMT StatementHandle, SQLUSMALLI
         lobState = &s->lobFetchState[ColumnNumber];
     }
     return writeColumnValue(s, col, (*s->currentRow)[ColumnNumber - 1], TargetType, TargetValuePtr, BufferLength,
-                             StrLen_or_IndPtr, lobState);
+                            StrLen_or_IndPtr, lobState);
 }
 
 IFXODBC_EXPORT SQLRETURN SQL_API SQLFreeStmt(SQLHSTMT StatementHandle, SQLUSMALLINT Option) {
@@ -757,18 +758,10 @@ IFXODBC_EXPORT SQLRETURN SQL_API SQLFreeStmt(SQLHSTMT StatementHandle, SQLUSMALL
             }
             s->currentRow.reset();
             return SQL_SUCCESS;
-        case SQL_UNBIND:
-            s->boundColumns.clear();
-            return SQL_SUCCESS;
-        case SQL_RESET_PARAMS:
-            s->paramBindings.clear();
-            return SQL_SUCCESS;
-        case SQL_DROP:
-            delete s;
-            return SQL_SUCCESS;
-        default:
-            postDriverError(s->diag, "HY092", "invalid SQLFreeStmt option");
-            return SQL_ERROR;
+        case SQL_UNBIND: s->boundColumns.clear(); return SQL_SUCCESS;
+        case SQL_RESET_PARAMS: s->paramBindings.clear(); return SQL_SUCCESS;
+        case SQL_DROP: delete s; return SQL_SUCCESS;
+        default: postDriverError(s->diag, "HY092", "invalid SQLFreeStmt option"); return SQL_ERROR;
     }
 }
 
@@ -778,9 +771,7 @@ IFXODBC_EXPORT SQLRETURN SQL_API SQLRowCount(SQLHSTMT StatementHandle, SQLLEN* R
     s->diag.clear();
     if (RowCountPtr) {
         // -1 for a SELECT, whose DONE count is just the cursor-open acknowledgement.
-        *RowCountPtr = (s->stmt && s->stmt->columns().empty())
-                           ? static_cast<SQLLEN>(s->stmt->rowCount())
-                           : -1;
+        *RowCountPtr = (s->stmt && s->stmt->columns().empty()) ? static_cast<SQLLEN>(s->stmt->rowCount()) : -1;
     }
     return SQL_SUCCESS;
 }

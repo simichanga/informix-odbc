@@ -34,7 +34,7 @@
 namespace ifxodbc {
 
 struct DiagRecord {
-    std::string sqlstate;  // always exactly 5 characters, e.g. "08001"
+    std::string sqlstate; // always exactly 5 characters, e.g. "08001"
     std::string message;
     SQLINTEGER nativeError = 0;
 };
@@ -51,8 +51,8 @@ public:
     [[nodiscard]] std::size_t count() const { return records_.size(); }
 
     [[nodiscard]] SQLRETURN getDiagRec(SQLSMALLINT recNumber, SQLCHAR* sqlState, SQLINTEGER* nativeErrorPtr,
-                                        SQLCHAR* messageText, SQLSMALLINT bufferLength,
-                                        SQLSMALLINT* textLengthPtr) const;
+                                       SQLCHAR* messageText, SQLSMALLINT bufferLength,
+                                       SQLSMALLINT* textLengthPtr) const;
 
 private:
     std::vector<DiagRecord> records_;
@@ -94,8 +94,8 @@ struct BoundColumn {
 };
 
 struct ParamBinding {
-    SQLSMALLINT valueType = SQL_C_DEFAULT;    // SQL_C_* - how to interpret ParameterValuePtr
-    SQLSMALLINT parameterType = SQL_INTEGER;  // SQL_* - the target Informix wire type
+    SQLSMALLINT valueType = SQL_C_DEFAULT;   // SQL_C_* - how to interpret ParameterValuePtr
+    SQLSMALLINT parameterType = SQL_INTEGER; // SQL_* - the target Informix wire type
     SQLPOINTER parameterValuePtr = nullptr;
     SQLLEN bufferLength = 0;
     SQLLEN* strLenOrIndPtr = nullptr;

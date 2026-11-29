@@ -113,21 +113,19 @@ std::string catalogLiteral(const std::string& database) {
 //
 // Informix types a CASE over string literals as CHAR of its widest branch, and
 // systables.owner is CHAR, so both are trimmed.
-std::pair<std::string, std::vector<ifxsqli::BindParam>> buildTablesSql(const std::string& database,
-                                                                        const std::string& schemaPattern,
-                                                                        const std::string& tablePattern,
-                                                                        const std::vector<std::string>& tableTypes,
-                                                                        bool catalogMatches) {
+std::pair<std::string, std::vector<ifxsqli::BindParam>>
+buildTablesSql(const std::string& database, const std::string& schemaPattern, const std::string& tablePattern,
+               const std::vector<std::string>& tableTypes, bool catalogMatches) {
     std::string sql = "select " + catalogLiteral(database) +
-                       " as table_cat, table_schem, table_name, table_type,"
-                       " cast(null as varchar(254)) as remarks"
-                       " from (select trim(owner) as table_schem, tabname as table_name,"
-                       " trim(case when tabtype = 'V' then 'VIEW'"
-                       " when tabid <= 99 then 'SYSTEM TABLE'"
-                       " else 'TABLE' end) as table_type"
-                       " from systables where tabtype in ('T', 'V')) t"
-                       " where table_name like ? escape '\\'"
-                       " and table_schem like ? escape '\\'";
+                      " as table_cat, table_schem, table_name, table_type,"
+                      " cast(null as varchar(254)) as remarks"
+                      " from (select trim(owner) as table_schem, tabname as table_name,"
+                      " trim(case when tabtype = 'V' then 'VIEW'"
+                      " when tabid <= 99 then 'SYSTEM TABLE'"
+                      " else 'TABLE' end) as table_type"
+                      " from systables where tabtype in ('T', 'V')) t"
+                      " where table_name like ? escape '\\'"
+                      " and table_schem like ? escape '\\'";
 
     std::vector<ifxsqli::BindParam> params;
     params.push_back(charParam(tablePattern));
@@ -181,7 +179,7 @@ constexpr TypeMapEntry kTypeMap[] = {
 // Integer CASEs are cast to integer: a single trunc()/mod() branch makes
 // Informix type the whole CASE as DECIMAL, which the integer C types reject
 // (07006).
-std::string caseIntExpr(SQLSMALLINT TypeMapEntry::*field, std::string_view elseSql) {
+std::string caseIntExpr(SQLSMALLINT TypeMapEntry::* field, std::string_view elseSql) {
     std::string sql = "case basetype";
     for (const auto& e : kTypeMap) {
         SQLSMALLINT v = e.*field;
@@ -191,7 +189,7 @@ std::string caseIntExpr(SQLSMALLINT TypeMapEntry::*field, std::string_view elseS
     return sql;
 }
 
-std::string caseInt(std::string_view label, SQLSMALLINT TypeMapEntry::*field, std::string_view elseSql) {
+std::string caseInt(std::string_view label, SQLSMALLINT TypeMapEntry::* field, std::string_view elseSql) {
     return "cast(" + caseIntExpr(field, elseSql) + " as integer) as " + std::string(label);
 }
 
@@ -272,7 +270,7 @@ std::string intervalLeadingExpr(std::string_view collength) {
 }
 
 // One CASE per output field, keyed on the decoded (start, end) pair.
-std::string intervalCaseInt(SQLSMALLINT IntervalShapeEntry::*field) {
+std::string intervalCaseInt(SQLSMALLINT IntervalShapeEntry::* field) {
     std::string sql = "case interval_start * 16 + interval_end";
     for (const auto& e : kIntervalShapes) {
         sql += " when " + std::to_string(e.start * 16 + e.end) + " then " + std::to_string(e.*field);
@@ -325,140 +323,133 @@ std::string caseTypeName() {
 // precision byte for DECIMAL, display width for dates and intervals. DATETIME
 // assumes YEAR TO SECOND. Cast to integer for the same reason as caseInt.
 std::string caseColumnSize() {
-    std::string inner =
-           "case basetype"
-           " when " +
-           std::to_string(ifxsqli::ifxtype::kSmallInt) +
-           " then 5"
-           " when " +
-           std::to_string(ifxsqli::ifxtype::kInteger) +
-           " then 10"
-           " when " +
-           std::to_string(ifxsqli::ifxtype::kSerial) +
-           " then 10"
-           " when " +
-           std::to_string(ifxsqli::ifxtype::kBigInt) +
-           " then 19"
-           " when " +
-           std::to_string(ifxsqli::ifxtype::kBigSerial) +
-           " then 19"
-           " when " +
-           std::to_string(ifxsqli::ifxtype::kChar) +
-           " then collength"
-           " when " +
-           std::to_string(ifxsqli::ifxtype::kVarchar) +
-           " then collength"
-           " when " +
-           std::to_string(ifxsqli::ifxtype::kNVarchar) +
-           " then collength"
-           " when " +
-           std::to_string(ifxsqli::ifxtype::kDecimal) +
-           " then trunc(collength / 256)"
-           " when " +
-           std::to_string(ifxsqli::ifxtype::kDate) +
-           " then 10"
-           " when " +
-           std::to_string(ifxsqli::ifxtype::kDatetime) +
-           " then 19"
-           " when " +
-           std::to_string(ifxsqli::ifxtype::kBoolean) +
-           " then 1"
-           " when " +
-           std::to_string(ifxsqli::ifxtype::kFloat) +
-           " then 15"
-           " when " +
-           std::to_string(ifxsqli::ifxtype::kSmallFloat) +
-           " then 7"
-           " when " +
-           std::to_string(ifxsqli::ifxtype::kByte) +
-           " then 2147483647"
-           " when " +
-           std::to_string(ifxsqli::ifxtype::kText) +
-           " then 2147483647"
-           " when 14 then (" +
-           intervalCaseColumnSize() +
-           ")"
-           " else null end";
+    std::string inner = "case basetype"
+                        " when " +
+                        std::to_string(ifxsqli::ifxtype::kSmallInt) +
+                        " then 5"
+                        " when " +
+                        std::to_string(ifxsqli::ifxtype::kInteger) +
+                        " then 10"
+                        " when " +
+                        std::to_string(ifxsqli::ifxtype::kSerial) +
+                        " then 10"
+                        " when " +
+                        std::to_string(ifxsqli::ifxtype::kBigInt) +
+                        " then 19"
+                        " when " +
+                        std::to_string(ifxsqli::ifxtype::kBigSerial) +
+                        " then 19"
+                        " when " +
+                        std::to_string(ifxsqli::ifxtype::kChar) +
+                        " then collength"
+                        " when " +
+                        std::to_string(ifxsqli::ifxtype::kVarchar) +
+                        " then collength"
+                        " when " +
+                        std::to_string(ifxsqli::ifxtype::kNVarchar) +
+                        " then collength"
+                        " when " +
+                        std::to_string(ifxsqli::ifxtype::kDecimal) +
+                        " then trunc(collength / 256)"
+                        " when " +
+                        std::to_string(ifxsqli::ifxtype::kDate) +
+                        " then 10"
+                        " when " +
+                        std::to_string(ifxsqli::ifxtype::kDatetime) +
+                        " then 19"
+                        " when " +
+                        std::to_string(ifxsqli::ifxtype::kBoolean) +
+                        " then 1"
+                        " when " +
+                        std::to_string(ifxsqli::ifxtype::kFloat) +
+                        " then 15"
+                        " when " +
+                        std::to_string(ifxsqli::ifxtype::kSmallFloat) +
+                        " then 7"
+                        " when " +
+                        std::to_string(ifxsqli::ifxtype::kByte) +
+                        " then 2147483647"
+                        " when " +
+                        std::to_string(ifxsqli::ifxtype::kText) +
+                        " then 2147483647"
+                        " when 14 then (" +
+                        intervalCaseColumnSize() +
+                        ")"
+                        " else null end";
     return "cast(" + wrapSmartLob(inner, "2147483647", "2147483647") + " as integer)";
 }
 
 // syscolumns.coltype carries NOT NULL as bit 0x100. Base type and nullability
 // are split out in a derived table because an outer CASE can't refer to a
 // sibling alias.
-std::pair<std::string, std::vector<ifxsqli::BindParam>> buildColumnsSql(const std::string& database,
-                                                                         const std::string& schemaPattern,
-                                                                         const std::string& tablePattern,
-                                                                         const std::string& columnPattern,
-                                                                         bool catalogMatches) {
+std::pair<std::string, std::vector<ifxsqli::BindParam>>
+buildColumnsSql(const std::string& database, const std::string& schemaPattern, const std::string& tablePattern,
+                const std::string& columnPattern, bool catalogMatches) {
     std::string columnSize = caseColumnSize();
     // INTERVAL falls through kTypeMap to the qualifier-keyed CASE. Its
     // SQL_DATA_TYPE is always SQL_INTERVAL.
-    std::string dataTypeElse =
-        "case when basetype = 14 then (" + intervalCaseInt(&IntervalShapeEntry::dataType) + ") else " +
-        std::to_string(SQL_VARCHAR) + " end";
+    std::string dataTypeElse = "case when basetype = 14 then (" + intervalCaseInt(&IntervalShapeEntry::dataType) +
+                               ") else " + std::to_string(SQL_VARCHAR) + " end";
     std::string sqlDataTypeElse = "case when basetype = 14 then 10 else " + std::to_string(SQL_VARCHAR) + " end";
     std::string sqlDatetimeSubElse =
         "case when basetype = 14 then (" + intervalCaseInt(&IntervalShapeEntry::sqlDatetimeSub) + ") else null end";
     // BLOB reports like BYTE and CLOB like TEXT.
     std::string dataTypeCase = "cast(" +
-        wrapSmartLob(caseIntExpr(&TypeMapEntry::dataType, dataTypeElse), std::to_string(SQL_LONGVARBINARY),
-                     std::to_string(SQL_LONGVARCHAR)) +
-        " as integer) as data_type";
+                               wrapSmartLob(caseIntExpr(&TypeMapEntry::dataType, dataTypeElse),
+                                            std::to_string(SQL_LONGVARBINARY), std::to_string(SQL_LONGVARCHAR)) +
+                               " as integer) as data_type";
     std::string sqlDataTypeCase = "cast(" +
-        wrapSmartLob(caseIntExpr(&TypeMapEntry::sqlDataType, sqlDataTypeElse), std::to_string(SQL_LONGVARBINARY),
-                     std::to_string(SQL_LONGVARCHAR)) +
-        " as integer) as sql_data_type";
-    std::string sql =
-        "select " + catalogLiteral(database) +
-        " as table_cat, table_schem, table_name, column_name, " +
-        dataTypeCase +
-        ", " + caseTypeName() + ", (" + columnSize + ") as column_size, (" + columnSize +
-        ") as buffer_length,"
-        " cast(case when basetype = " +
-        std::to_string(ifxsqli::ifxtype::kDecimal) +
-        " then mod(collength, 256)"
-        " when basetype = 14 then (" +
-        intervalCaseDecimalDigits() +
-        ") else null end as integer) as decimal_digits,"
-        " " +
-        caseRadix() +
-        ","
-        " nullable_flag as nullable,"
-        " cast(null as varchar(254)) as remarks,"
-        " cast(null as varchar(254)) as column_def,"
-        " " +
-        sqlDataTypeCase + ", " +
-        caseInt("sql_datetime_sub", &TypeMapEntry::sqlDatetimeSub, sqlDatetimeSubElse) +
-        ","
-        " case when basetype in (" +
-        std::to_string(ifxsqli::ifxtype::kChar) + ", " + std::to_string(ifxsqli::ifxtype::kVarchar) + ", " +
-        std::to_string(ifxsqli::ifxtype::kNVarchar) +
-        ") then collength else null end as char_octet_length,"
-        " colno as ordinal_position,"
-        " trim(case when nullable_flag = 1 then 'YES' else 'NO' end) as is_nullable"
-        " from ("
-        " select trim(t.owner) as table_schem, t.tabname as table_name, c.colname as column_name,"
-        " case when c.coltype >= 256 then c.coltype - 256 else c.coltype end as basetype,"
-        " c.collength as collength, c.colno as colno, c.extended_id as extended_id,"
-        " case when c.coltype >= 256 then 0 else 1 end as nullable_flag,"
-        " cast(" +
-        intervalStartExpr("c.collength") +
-        " as integer) as interval_start,"
-        " cast(" +
-        intervalEndExpr("c.collength") +
-        " as integer) as interval_end,"
-        " cast(" +
-        intervalLeadingExpr("c.collength") +
-        " as integer) as interval_leading,"
-        " cast(" +
-        intervalFracExpr("c.collength") +
-        " as integer) as interval_frac"
-        " from systables t join syscolumns c on t.tabid = c.tabid"
-        " where t.tabtype in ('T', 'V')"
-        " ) x"
-        " where table_name like ? escape '\\'"
-        " and table_schem like ? escape '\\'"
-        " and column_name like ? escape '\\'";
+                                  wrapSmartLob(caseIntExpr(&TypeMapEntry::sqlDataType, sqlDataTypeElse),
+                                               std::to_string(SQL_LONGVARBINARY), std::to_string(SQL_LONGVARCHAR)) +
+                                  " as integer) as sql_data_type";
+    std::string sql = "select " + catalogLiteral(database) + " as table_cat, table_schem, table_name, column_name, " +
+                      dataTypeCase + ", " + caseTypeName() + ", (" + columnSize + ") as column_size, (" + columnSize +
+                      ") as buffer_length,"
+                      " cast(case when basetype = " +
+                      std::to_string(ifxsqli::ifxtype::kDecimal) +
+                      " then mod(collength, 256)"
+                      " when basetype = 14 then (" +
+                      intervalCaseDecimalDigits() +
+                      ") else null end as integer) as decimal_digits,"
+                      " " +
+                      caseRadix() +
+                      ","
+                      " nullable_flag as nullable,"
+                      " cast(null as varchar(254)) as remarks,"
+                      " cast(null as varchar(254)) as column_def,"
+                      " " +
+                      sqlDataTypeCase + ", " +
+                      caseInt("sql_datetime_sub", &TypeMapEntry::sqlDatetimeSub, sqlDatetimeSubElse) +
+                      ","
+                      " case when basetype in (" +
+                      std::to_string(ifxsqli::ifxtype::kChar) + ", " + std::to_string(ifxsqli::ifxtype::kVarchar) +
+                      ", " + std::to_string(ifxsqli::ifxtype::kNVarchar) +
+                      ") then collength else null end as char_octet_length,"
+                      " colno as ordinal_position,"
+                      " trim(case when nullable_flag = 1 then 'YES' else 'NO' end) as is_nullable"
+                      " from ("
+                      " select trim(t.owner) as table_schem, t.tabname as table_name, c.colname as column_name,"
+                      " case when c.coltype >= 256 then c.coltype - 256 else c.coltype end as basetype,"
+                      " c.collength as collength, c.colno as colno, c.extended_id as extended_id,"
+                      " case when c.coltype >= 256 then 0 else 1 end as nullable_flag,"
+                      " cast(" +
+                      intervalStartExpr("c.collength") +
+                      " as integer) as interval_start,"
+                      " cast(" +
+                      intervalEndExpr("c.collength") +
+                      " as integer) as interval_end,"
+                      " cast(" +
+                      intervalLeadingExpr("c.collength") +
+                      " as integer) as interval_leading,"
+                      " cast(" +
+                      intervalFracExpr("c.collength") +
+                      " as integer) as interval_frac"
+                      " from systables t join syscolumns c on t.tabid = c.tabid"
+                      " where t.tabtype in ('T', 'V')"
+                      " ) x"
+                      " where table_name like ? escape '\\'"
+                      " and table_schem like ? escape '\\'"
+                      " and column_name like ? escape '\\'";
 
     std::vector<ifxsqli::BindParam> params{charParam(tablePattern), charParam(schemaPattern), charParam(columnPattern)};
 
@@ -476,8 +467,12 @@ std::pair<std::string, std::vector<ifxsqli::BindParam>> buildColumnsSql(const st
 //
 // NULLABLE and SEARCHABLE are reported per type, not per column. INTERVAL
 // types are not listed yet.
-std::string sqlSmallInt(int v) { return "cast(" + std::to_string(v) + " as smallint)"; }
-std::string sqlNullSmallInt() { return "cast(null as smallint)"; }
+std::string sqlSmallInt(int v) {
+    return "cast(" + std::to_string(v) + " as smallint)";
+}
+std::string sqlNullSmallInt() {
+    return "cast(null as smallint)";
+}
 std::string sqlQuotedLiteral(const std::string& s) {
     std::string escaped = "'";
     for (char c : s) {
@@ -511,7 +506,7 @@ int typeInfoColumnSize(int ifxBaseType) {
 
 // nullopt means NULL; 0 is a real value in several of these columns.
 std::string typeInfoCaseInt(std::string_view label, std::string_view elseSql,
-                             const std::function<std::optional<int>(const TypeMapEntry&)>& field) {
+                            const std::function<std::optional<int>(const TypeMapEntry&)>& field) {
     std::string sql = "cast(case rank";
     for (std::size_t i = 0; i < std::size(kTypeMap); ++i) {
         std::optional<int> v = field(kTypeMap[i]);
@@ -523,7 +518,7 @@ std::string typeInfoCaseInt(std::string_view label, std::string_view elseSql,
 
 // nullopt means NULL rather than an empty string.
 std::string typeInfoCaseString(std::string_view label,
-                                const std::function<std::optional<std::string>(const TypeMapEntry&)>& field) {
+                               const std::function<std::optional<std::string>(const TypeMapEntry&)>& field) {
     std::string sql = "trim(case rank";
     for (std::size_t i = 0; i < std::size(kTypeMap); ++i) {
         std::optional<std::string> v = field(kTypeMap[i]);
@@ -545,9 +540,7 @@ std::pair<std::string, std::vector<ifxsqli::BindParam>> buildTypeInfoSql(SQLSMAL
     auto isAutoIncrement = [](const TypeMapEntry& e) {
         return e.ifxBaseType == ifxsqli::ifxtype::kSerial || e.ifxBaseType == ifxsqli::ifxtype::kBigSerial;
     };
-    auto isIntegerFamily = [&](const TypeMapEntry& e) {
-        return !isString(e) && !isDecimal(e) && !isDateOrTime(e);
-    };
+    auto isIntegerFamily = [&](const TypeMapEntry& e) { return !isString(e) && !isDecimal(e) && !isDateOrTime(e); };
 
     std::vector<int> matchingRanks;
     for (std::size_t i = 0; i < std::size(kTypeMap); ++i) {
@@ -559,64 +552,64 @@ std::pair<std::string, std::vector<ifxsqli::BindParam>> buildTypeInfoSql(SQLSMAL
         typeInfoCaseInt("data_type", "null", [](const TypeMapEntry& e) { return std::optional<int>(e.dataType); }) +
         ", " +
         typeInfoCaseInt("column_size", "null",
-                         [](const TypeMapEntry& e) { return std::optional<int>(typeInfoColumnSize(e.ifxBaseType)); }) +
+                        [](const TypeMapEntry& e) { return std::optional<int>(typeInfoColumnSize(e.ifxBaseType)); }) +
         ", " +
         typeInfoCaseString("literal_prefix",
-                            [&](const TypeMapEntry& e) -> std::optional<std::string> {
-                                return (isString(e) || isDateOrTime(e)) ? std::optional<std::string>("'") : std::nullopt;
-                            }) +
+                           [&](const TypeMapEntry& e) -> std::optional<std::string> {
+                               return (isString(e) || isDateOrTime(e)) ? std::optional<std::string>("'") : std::nullopt;
+                           }) +
         ", " +
         typeInfoCaseString("literal_suffix",
-                            [&](const TypeMapEntry& e) -> std::optional<std::string> {
-                                return (isString(e) || isDateOrTime(e)) ? std::optional<std::string>("'") : std::nullopt;
-                            }) +
+                           [&](const TypeMapEntry& e) -> std::optional<std::string> {
+                               return (isString(e) || isDateOrTime(e)) ? std::optional<std::string>("'") : std::nullopt;
+                           }) +
         ", " +
         typeInfoCaseString("create_params",
-                            [&](const TypeMapEntry& e) -> std::optional<std::string> {
-                                if (isString(e)) return "max length";
-                                if (isDecimal(e)) return "precision,scale";
-                                return std::nullopt;
-                            }) +
+                           [&](const TypeMapEntry& e) -> std::optional<std::string> {
+                               if (isString(e)) return "max length";
+                               if (isDecimal(e)) return "precision,scale";
+                               return std::nullopt;
+                           }) +
         ", " + sqlSmallInt(SQL_NULLABLE) + " as nullable, " +
         typeInfoCaseInt("case_sensitive", "null",
-                         [&](const TypeMapEntry& e) { return std::optional<int>(isString(e) ? 1 : 0); }) +
+                        [&](const TypeMapEntry& e) { return std::optional<int>(isString(e) ? 1 : 0); }) +
         ", " + sqlSmallInt(SQL_SEARCHABLE) + " as searchable, " +
         typeInfoCaseInt("unsigned_attribute", "null",
-                         [&](const TypeMapEntry& e) -> std::optional<int> {
-                             if (!isIntegerFamily(e) && !isDecimal(e)) return std::nullopt;
-                             return 0;
-                         }) +
+                        [&](const TypeMapEntry& e) -> std::optional<int> {
+                            if (!isIntegerFamily(e) && !isDecimal(e)) return std::nullopt;
+                            return 0;
+                        }) +
         ", " +
         typeInfoCaseInt("fixed_prec_scale", "null",
-                         [&](const TypeMapEntry& e) { return std::optional<int>(isDecimal(e) ? 1 : 0); }) +
+                        [&](const TypeMapEntry& e) { return std::optional<int>(isDecimal(e) ? 1 : 0); }) +
         ", " +
         typeInfoCaseInt("auto_unique_value", "null",
-                         [&](const TypeMapEntry& e) -> std::optional<int> {
-                             return isAutoIncrement(e) ? std::optional<int>(1) : std::nullopt;
-                         }) +
+                        [&](const TypeMapEntry& e) -> std::optional<int> {
+                            return isAutoIncrement(e) ? std::optional<int>(1) : std::nullopt;
+                        }) +
         ", " + typeInfoCaseString("local_type_name", [](const TypeMapEntry& e) { return e.typeName; }) + ", " +
         typeInfoCaseInt("minimum_scale", "null",
-                         [&](const TypeMapEntry& e) -> std::optional<int> {
-                             return isDecimal(e) ? std::optional<int>(0) : std::nullopt;
-                         }) +
+                        [&](const TypeMapEntry& e) -> std::optional<int> {
+                            return isDecimal(e) ? std::optional<int>(0) : std::nullopt;
+                        }) +
         ", " +
         typeInfoCaseInt("maximum_scale", "null",
-                         [&](const TypeMapEntry& e) -> std::optional<int> {
-                             return isDecimal(e) ? std::optional<int>(32) : std::nullopt;
-                         }) +
+                        [&](const TypeMapEntry& e) -> std::optional<int> {
+                            return isDecimal(e) ? std::optional<int>(32) : std::nullopt;
+                        }) +
         ", " +
         typeInfoCaseInt("sql_data_type", "null",
-                         [](const TypeMapEntry& e) { return std::optional<int>(e.sqlDataType); }) +
+                        [](const TypeMapEntry& e) { return std::optional<int>(e.sqlDataType); }) +
         ", " +
         typeInfoCaseInt("sql_datetime_sub", "null",
-                         [](const TypeMapEntry& e) -> std::optional<int> {
-                             return e.sqlDatetimeSub == 0 ? std::nullopt : std::optional<int>(e.sqlDatetimeSub);
-                         }) +
+                        [](const TypeMapEntry& e) -> std::optional<int> {
+                            return e.sqlDatetimeSub == 0 ? std::nullopt : std::optional<int>(e.sqlDatetimeSub);
+                        }) +
         ", " +
         typeInfoCaseInt("num_prec_radix", "null",
-                         [](const TypeMapEntry& e) -> std::optional<int> {
-                             return e.radix == 0 ? std::nullopt : std::optional<int>(e.radix);
-                         }) +
+                        [](const TypeMapEntry& e) -> std::optional<int> {
+                            return e.radix == 0 ? std::nullopt : std::optional<int>(e.radix);
+                        }) +
         ", " + sqlNullSmallInt() + " as interval_precision" +
         " from (select (select count(*) from systables s2 where s2.tabid <= 99 and s2.tabid < s1.tabid) as rank"
         " from systables s1 where s1.tabid <= 99) t"
@@ -650,8 +643,8 @@ IFXODBC_EXPORT SQLRETURN SQL_API SQLGetTypeInfo(SQLHSTMT StatementHandle, SQLSMA
 }
 
 IFXODBC_EXPORT SQLRETURN SQL_API SQLTables(SQLHSTMT StatementHandle, SQLCHAR* CatalogName, SQLSMALLINT NameLength1,
-                                            SQLCHAR* SchemaName, SQLSMALLINT NameLength2, SQLCHAR* TableName,
-                                            SQLSMALLINT NameLength3, SQLCHAR* TableType, SQLSMALLINT NameLength4) {
+                                           SQLCHAR* SchemaName, SQLSMALLINT NameLength2, SQLCHAR* TableName,
+                                           SQLSMALLINT NameLength3, SQLCHAR* TableType, SQLSMALLINT NameLength4) {
     auto* s = static_cast<OdbcStatement*>(StatementHandle);
     if (!s) return SQL_INVALID_HANDLE;
     s->diag.clear();
@@ -668,8 +661,8 @@ IFXODBC_EXPORT SQLRETURN SQL_API SQLTables(SQLHSTMT StatementHandle, SQLCHAR* Ca
 }
 
 IFXODBC_EXPORT SQLRETURN SQL_API SQLColumns(SQLHSTMT StatementHandle, SQLCHAR* CatalogName, SQLSMALLINT NameLength1,
-                                             SQLCHAR* SchemaName, SQLSMALLINT NameLength2, SQLCHAR* TableName,
-                                             SQLSMALLINT NameLength3, SQLCHAR* ColumnName, SQLSMALLINT NameLength4) {
+                                            SQLCHAR* SchemaName, SQLSMALLINT NameLength2, SQLCHAR* TableName,
+                                            SQLSMALLINT NameLength3, SQLCHAR* ColumnName, SQLSMALLINT NameLength4) {
     auto* s = static_cast<OdbcStatement*>(StatementHandle);
     if (!s) return SQL_INVALID_HANDLE;
     s->diag.clear();
@@ -680,8 +673,7 @@ IFXODBC_EXPORT SQLRETURN SQL_API SQLColumns(SQLHSTMT StatementHandle, SQLCHAR* C
     std::string columnPattern = toPattern(ColumnName, NameLength4);
 
     bool catalogMatches = catalog.empty() || catalog == s->conn->database;
-    auto [sql, params] =
-        buildColumnsSql(s->conn->database, schemaPattern, tablePattern, columnPattern, catalogMatches);
+    auto [sql, params] = buildColumnsSql(s->conn->database, schemaPattern, tablePattern, columnPattern, catalogMatches);
 
     return runCatalogQuery(s, sql, params);
 }

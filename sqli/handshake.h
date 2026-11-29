@@ -14,8 +14,8 @@ namespace ifxsqli {
 struct ConnectParams {
     std::string username;
     std::string password;
-    std::string serverName;   // Informix INFORMIXSERVER (e.g. "informix")
-    std::string database;     // optional; empty = no database selected
+    std::string serverName; // Informix INFORMIXSERVER (e.g. "informix")
+    std::string database;   // optional; empty = no database selected
     std::string appName = "informix-odbc";
 };
 

@@ -35,9 +35,7 @@ public:
         append(&be, sizeof(be));
     }
 
-    void bytes(std::span<const std::byte> b) {
-        buf_.insert(buf_.end(), b.begin(), b.end());
-    }
+    void bytes(std::span<const std::byte> b) { buf_.insert(buf_.end(), b.begin(), b.end()); }
 
     void raw(std::string_view s) {
         for (char c : s) buf_.push_back(std::byte(c));

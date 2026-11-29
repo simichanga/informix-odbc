@@ -20,7 +20,8 @@ std::int32_t unixDaysFromDateStruct(const SQL_DATE_STRUCT& ds) {
 // a byte count.
 std::string_view charBindValue(SQLPOINTER parameterValuePtr, SQLLEN strLenOrInd) {
     const auto* text = static_cast<const char*>(parameterValuePtr);
-    return strLenOrInd == SQL_NTS ? std::string_view(text) : std::string_view(text, static_cast<std::size_t>(strLenOrInd));
+    return strLenOrInd == SQL_NTS ? std::string_view(text)
+                                  : std::string_view(text, static_cast<std::size_t>(strLenOrInd));
 }
 
 // Accepts 1/0, t/f and true/false, case-insensitively.
@@ -39,18 +40,12 @@ struct IntervalParamShape {
 };
 
 constexpr IntervalParamShape kIntervalParamShapes[] = {
-    {SQL_INTERVAL_YEAR, 0, 0},
-    {SQL_INTERVAL_YEAR_TO_MONTH, 0, 2},
-    {SQL_INTERVAL_MONTH, 2, 2},
-    {SQL_INTERVAL_DAY, 4, 4},
-    {SQL_INTERVAL_DAY_TO_HOUR, 4, 6},
-    {SQL_INTERVAL_DAY_TO_MINUTE, 4, 8},
-    {SQL_INTERVAL_DAY_TO_SECOND, 4, 10},
-    {SQL_INTERVAL_HOUR, 6, 6},
-    {SQL_INTERVAL_HOUR_TO_MINUTE, 6, 8},
-    {SQL_INTERVAL_HOUR_TO_SECOND, 6, 10},
-    {SQL_INTERVAL_MINUTE, 8, 8},
-    {SQL_INTERVAL_MINUTE_TO_SECOND, 8, 10},
+    {SQL_INTERVAL_YEAR, 0, 0},           {SQL_INTERVAL_YEAR_TO_MONTH, 0, 2},
+    {SQL_INTERVAL_MONTH, 2, 2},          {SQL_INTERVAL_DAY, 4, 4},
+    {SQL_INTERVAL_DAY_TO_HOUR, 4, 6},    {SQL_INTERVAL_DAY_TO_MINUTE, 4, 8},
+    {SQL_INTERVAL_DAY_TO_SECOND, 4, 10}, {SQL_INTERVAL_HOUR, 6, 6},
+    {SQL_INTERVAL_HOUR_TO_MINUTE, 6, 8}, {SQL_INTERVAL_HOUR_TO_SECOND, 6, 10},
+    {SQL_INTERVAL_MINUTE, 8, 8},         {SQL_INTERVAL_MINUTE_TO_SECOND, 8, 10},
     {SQL_INTERVAL_SECOND, 10, 10},
 };
 
@@ -70,7 +65,7 @@ std::uint32_t pow10(unsigned n) {
 } // namespace
 
 std::optional<std::uint32_t> intervalEncodedLengthFor(SQLSMALLINT parameterType, SQLULEN columnSize,
-                                                        SQLSMALLINT decimalDigits) {
+                                                      SQLSMALLINT decimalDigits) {
     auto shape = findIntervalShape(parameterType);
     if (!shape) return std::nullopt;
     if (columnSize < 1 || columnSize > 9) return std::nullopt;
@@ -87,9 +82,9 @@ std::optional<std::uint32_t> intervalEncodedLengthFor(SQLSMALLINT parameterType,
 }
 
 BindEncodeResult encodeBindParam(SQLSMALLINT valueType, SQLSMALLINT parameterType, SQLPOINTER parameterValuePtr,
-                                  SQLLEN strLenOrInd, SQLULEN columnSize, SQLSMALLINT decimalDigits) {
-    if (parameterType == SQL_INTEGER && (valueType == SQL_C_SLONG || valueType == SQL_C_LONG ||
-                                          valueType == SQL_C_DEFAULT)) {
+                                 SQLLEN strLenOrInd, SQLULEN columnSize, SQLSMALLINT decimalDigits) {
+    if (parameterType == SQL_INTEGER &&
+        (valueType == SQL_C_SLONG || valueType == SQL_C_LONG || valueType == SQL_C_DEFAULT)) {
         ifxsqli::BindParam p;
         p.ifxType = ifxsqli::ifxtype::kInteger;
         p.isNull = false;
@@ -205,8 +200,9 @@ BindEncodeResult encodeBindParam(SQLSMALLINT valueType, SQLSMALLINT parameterTyp
     }
     if (parameterType == SQL_TYPE_TIMESTAMP && (valueType == SQL_C_TYPE_TIMESTAMP || valueType == SQL_C_TIMESTAMP)) {
         const auto& ts = *static_cast<SQL_TIMESTAMP_STRUCT*>(parameterValuePtr);
-        ifxsqli::DatetimeValue value{static_cast<int>(ts.year),  static_cast<int>(ts.month), static_cast<int>(ts.day),
-                                      static_cast<int>(ts.hour), static_cast<int>(ts.minute), static_cast<int>(ts.second)};
+        ifxsqli::DatetimeValue value{static_cast<int>(ts.year),   static_cast<int>(ts.month),
+                                     static_cast<int>(ts.day),    static_cast<int>(ts.hour),
+                                     static_cast<int>(ts.minute), static_cast<int>(ts.second)};
         // Bound as YEAR TO SECOND, or YEAR TO FRACTION(5) when there is a fraction.
         // The nanosecond fraction is truncated to Informix's 10 microsecond resolution.
         std::uint32_t qualifier;
@@ -228,7 +224,8 @@ BindEncodeResult encodeBindParam(SQLSMALLINT valueType, SQLSMALLINT parameterTyp
     }
     // The C and SQL interval type constants share values, so ValueType must equal
     // ParameterType or be SQL_C_DEFAULT.
-    if (auto shape = findIntervalShape(parameterType); shape && (valueType == SQL_C_DEFAULT || valueType == parameterType)) {
+    if (auto shape = findIntervalShape(parameterType);
+        shape && (valueType == SQL_C_DEFAULT || valueType == parameterType)) {
         auto encodedLength = intervalEncodedLengthFor(parameterType, columnSize, decimalDigits);
         if (!encodedLength) return BindEncodeResult{BindEncodeStatus::kUnsupported, {}};
         const auto& s = *static_cast<SQL_INTERVAL_STRUCT*>(parameterValuePtr);
@@ -236,10 +233,9 @@ BindEncodeResult encodeBindParam(SQLSMALLINT valueType, SQLSMALLINT parameterTyp
 
         if (shape->start <= 2) {
             // MONTH TO MONTH binds the month count as-is.
-            std::int64_t months = shape->start == 2
-                                       ? static_cast<std::int64_t>(s.intval.year_month.month)
-                                       : static_cast<std::int64_t>(s.intval.year_month.year) * 12 +
-                                             static_cast<std::int64_t>(s.intval.year_month.month);
+            std::int64_t months = shape->start == 2 ? static_cast<std::int64_t>(s.intval.year_month.month)
+                                                    : static_cast<std::int64_t>(s.intval.year_month.year) * 12 +
+                                                          static_cast<std::int64_t>(s.intval.year_month.month);
             if (negative) months = -months;
             auto encoded = ifxsqli::encodeIntervalYearMonth(months, *encodedLength);
             if (!encoded) return BindEncodeResult{BindEncodeStatus::kUnsupported, {}};
@@ -289,33 +285,20 @@ BindEncodeResult encodeBindParam(SQLSMALLINT valueType, SQLSMALLINT parameterTyp
 
 std::optional<int> ifxTypeForParameterType(SQLSMALLINT parameterType) {
     switch (parameterType) {
-        case SQL_INTEGER:
-            return ifxsqli::ifxtype::kInteger;
-        case SQL_SMALLINT:
-            return ifxsqli::ifxtype::kSmallInt;
-        case SQL_BIGINT:
-            return ifxsqli::ifxtype::kBigInt;
-        case SQL_DOUBLE:
-            return ifxsqli::ifxtype::kFloat;
-        case SQL_REAL:
-            return ifxsqli::ifxtype::kSmallFloat;
-        case SQL_BIT:
-            return ifxsqli::ifxtype::kBooleanBindType;
-        case SQL_CHAR:
-            return ifxsqli::ifxtype::kChar;
-        case SQL_VARCHAR:
-            return ifxsqli::ifxtype::kVarchar;
-        case SQL_TYPE_DATE:
-            return ifxsqli::ifxtype::kDate;
+        case SQL_INTEGER: return ifxsqli::ifxtype::kInteger;
+        case SQL_SMALLINT: return ifxsqli::ifxtype::kSmallInt;
+        case SQL_BIGINT: return ifxsqli::ifxtype::kBigInt;
+        case SQL_DOUBLE: return ifxsqli::ifxtype::kFloat;
+        case SQL_REAL: return ifxsqli::ifxtype::kSmallFloat;
+        case SQL_BIT: return ifxsqli::ifxtype::kBooleanBindType;
+        case SQL_CHAR: return ifxsqli::ifxtype::kChar;
+        case SQL_VARCHAR: return ifxsqli::ifxtype::kVarchar;
+        case SQL_TYPE_DATE: return ifxsqli::ifxtype::kDate;
         case SQL_DECIMAL:
-        case SQL_NUMERIC:
-            return ifxsqli::ifxtype::kDecimal;
-        case SQL_TYPE_TIMESTAMP:
-            return ifxsqli::ifxtype::kDatetime;
-        case SQL_LONGVARBINARY:
-            return ifxsqli::ifxtype::kByte;
-        case SQL_LONGVARCHAR:
-            return ifxsqli::ifxtype::kText;
+        case SQL_NUMERIC: return ifxsqli::ifxtype::kDecimal;
+        case SQL_TYPE_TIMESTAMP: return ifxsqli::ifxtype::kDatetime;
+        case SQL_LONGVARBINARY: return ifxsqli::ifxtype::kByte;
+        case SQL_LONGVARCHAR: return ifxsqli::ifxtype::kText;
         default:
             if (findIntervalShape(parameterType)) return ifxsqli::ifxtype::kInterval;
             return std::nullopt;

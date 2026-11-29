@@ -5,9 +5,9 @@
 namespace ifxsqli {
 
 enum class ErrorKind {
-    Transport,  // socket connect/read/write failure
-    Protocol,   // malformed/unexpected bytes from the server
-    Server,     // the server reported an error for our request
+    Transport, // socket connect/read/write failure
+    Protocol,  // malformed/unexpected bytes from the server
+    Server,    // the server reported an error for our request
 };
 
 struct Error {

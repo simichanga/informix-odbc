@@ -1,18 +1,18 @@
 #include "sqli/transport.h"
 
 #if defined(_WIN32)
-#  include <winsock2.h>
-#  include <ws2tcpip.h>
-#  pragma comment(lib, "ws2_32.lib")
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#pragma comment(lib, "ws2_32.lib")
 #else
-#  include <arpa/inet.h>
-#  include <netdb.h>
-#  include <netinet/in.h>
-#  include <netinet/tcp.h>
-#  include <sys/socket.h>
-#  include <unistd.h>
-#  include <openssl/err.h>
-#  include <openssl/ssl.h>
+#include <arpa/inet.h>
+#include <netdb.h>
+#include <netinet/in.h>
+#include <netinet/tcp.h>
+#include <openssl/err.h>
+#include <openssl/ssl.h>
+#include <sys/socket.h>
+#include <unistd.h>
 #endif
 
 #include <cstdio>
@@ -56,11 +56,19 @@ void ensureWinsock() {
     (void)init;
 }
 
-SOCKET toNative(TcpSocket::SocketHandle h) { return static_cast<SOCKET>(h); }
-TcpSocket::SocketHandle fromNative(SOCKET s) { return static_cast<TcpSocket::SocketHandle>(s); }
+SOCKET toNative(TcpSocket::SocketHandle h) {
+    return static_cast<SOCKET>(h);
+}
+TcpSocket::SocketHandle fromNative(SOCKET s) {
+    return static_cast<TcpSocket::SocketHandle>(s);
+}
 #else
-int toNative(TcpSocket::SocketHandle h) { return h; }
-TcpSocket::SocketHandle fromNative(int s) { return s; }
+int toNative(TcpSocket::SocketHandle h) {
+    return h;
+}
+TcpSocket::SocketHandle fromNative(int s) {
+    return s;
+}
 #endif
 
 Error lastSocketError(const std::string& what) {
@@ -92,7 +100,9 @@ Error sslError(SSL* ssl, int ret, const std::string& what) {
 
 } // namespace
 
-TcpSocket::~TcpSocket() { close(); }
+TcpSocket::~TcpSocket() {
+    close();
+}
 
 TcpSocket::TcpSocket(TcpSocket&& other) noexcept : fd_(other.fd_), ssl_(other.ssl_), sslCtx_(other.sslCtx_) {
     other.fd_ = kInvalid;
@@ -207,8 +217,7 @@ std::expected<void, Error> TcpSocket::writeAll(std::span<const std::byte> data) 
     while (sent < data.size()) {
 #if !defined(_WIN32)
         if (ssl_) {
-            int n = SSL_write(static_cast<SSL*>(ssl_), data.data() + sent,
-                               static_cast<int>(data.size() - sent));
+            int n = SSL_write(static_cast<SSL*>(ssl_), data.data() + sent, static_cast<int>(data.size() - sent));
             if (n <= 0) return std::unexpected(sslError(static_cast<SSL*>(ssl_), n, "SSL_write failed"));
             sent += static_cast<std::size_t>(n);
             continue;
@@ -216,7 +225,7 @@ std::expected<void, Error> TcpSocket::writeAll(std::span<const std::byte> data) 
 #endif
 #if defined(_WIN32)
         int n = send(toNative(fd_), reinterpret_cast<const char*>(data.data() + sent),
-                      static_cast<int>(data.size() - sent), 0);
+                     static_cast<int>(data.size() - sent), 0);
         if (n == SOCKET_ERROR) return std::unexpected(lastSocketError("send() failed"));
 #else
         ssize_t n = ::send(toNative(fd_), data.data() + sent, data.size() - sent, 0);
@@ -232,8 +241,7 @@ std::expected<void, Error> TcpSocket::readExact(std::span<std::byte> out) {
     while (received < out.size()) {
 #if !defined(_WIN32)
         if (ssl_) {
-            int n = SSL_read(static_cast<SSL*>(ssl_), out.data() + received,
-                              static_cast<int>(out.size() - received));
+            int n = SSL_read(static_cast<SSL*>(ssl_), out.data() + received, static_cast<int>(out.size() - received));
             if (n <= 0) return std::unexpected(sslError(static_cast<SSL*>(ssl_), n, "SSL_read failed"));
             received += static_cast<std::size_t>(n);
             continue;
@@ -241,7 +249,7 @@ std::expected<void, Error> TcpSocket::readExact(std::span<std::byte> out) {
 #endif
 #if defined(_WIN32)
         int n = recv(toNative(fd_), reinterpret_cast<char*>(out.data() + received),
-                      static_cast<int>(out.size() - received), 0);
+                     static_cast<int>(out.size() - received), 0);
         if (n == SOCKET_ERROR) return std::unexpected(lastSocketError("recv() failed"));
 #else
         ssize_t n = ::recv(toNative(fd_), out.data() + received, out.size() - received, 0);

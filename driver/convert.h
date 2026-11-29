@@ -18,6 +18,6 @@ struct CellText {
 };
 
 [[nodiscard]] std::expected<CellText, ifxsqli::Error> formatCellAsText(const ifxsqli::ColumnDesc& col,
-                                                                         std::span<const std::byte> raw);
+                                                                       std::span<const std::byte> raw);
 
 } // namespace ifxodbc

@@ -26,8 +26,8 @@ void printDiag(SQLSMALLINT handleType, SQLHANDLE handle, const char* context) {
     SQLSMALLINT rec = 1;
     while (SQLGetDiagRec(handleType, handle, rec, sqlState, &nativeError, message, sizeof(message), &textLength) ==
            SQL_SUCCESS) {
-        std::printf("  [%s] diag #%d: SQLSTATE=%s native=%d: %s\n", context, rec, sqlState, static_cast<int>(nativeError),
-                    message);
+        std::printf("  [%s] diag #%d: SQLSTATE=%s native=%d: %s\n", context, rec, sqlState,
+                    static_cast<int>(nativeError), message);
         ++rec;
     }
 }
@@ -51,25 +51,21 @@ bool execDirect(SQLHDBC dbc, const char* sql) {
 bool runNativeTypeTest(SQLHDBC dbc) {
     bool ok = true;
     ok &= execDirect(dbc, "drop table if exists native_probe");
-    ok &= execDirect(dbc,
-                      "create table native_probe ("
-                      "  id serial not null, col_smallint smallint, col_integer integer,"
-                      "  col_bigint bigint, col_decimal decimal(10,2), col_date date,"
-                      "  col_datetime datetime year to second)");
-    ok &= execDirect(dbc,
-                      "insert into native_probe (col_smallint, col_integer, col_bigint,"
-                      " col_decimal, col_date, col_datetime) values (12345, 1234567890,"
-                      " 123456789012345, 12345.67, DATE('2026-07-29'),"
-                      " DATETIME(2026-07-29 12:34:56) YEAR TO SECOND)");
-    ok &= execDirect(dbc,
-                      "insert into native_probe (col_smallint, col_integer, col_bigint,"
-                      " col_decimal, col_date, col_datetime) values (-12345, -2147483000,"
-                      " -123456789012345, -99.99, DATE('2000-01-01'),"
-                      " DATETIME(2000-01-01 00:00:00) YEAR TO SECOND)");
-    ok &= execDirect(dbc,
-                      "insert into native_probe (col_smallint, col_integer, col_bigint,"
-                      " col_decimal, col_date, col_datetime) values (null, null, null,"
-                      " null, null, null)");
+    ok &= execDirect(dbc, "create table native_probe ("
+                          "  id serial not null, col_smallint smallint, col_integer integer,"
+                          "  col_bigint bigint, col_decimal decimal(10,2), col_date date,"
+                          "  col_datetime datetime year to second)");
+    ok &= execDirect(dbc, "insert into native_probe (col_smallint, col_integer, col_bigint,"
+                          " col_decimal, col_date, col_datetime) values (12345, 1234567890,"
+                          " 123456789012345, 12345.67, DATE('2026-07-29'),"
+                          " DATETIME(2026-07-29 12:34:56) YEAR TO SECOND)");
+    ok &= execDirect(dbc, "insert into native_probe (col_smallint, col_integer, col_bigint,"
+                          " col_decimal, col_date, col_datetime) values (-12345, -2147483000,"
+                          " -123456789012345, -99.99, DATE('2000-01-01'),"
+                          " DATETIME(2000-01-01 00:00:00) YEAR TO SECOND)");
+    ok &= execDirect(dbc, "insert into native_probe (col_smallint, col_integer, col_bigint,"
+                          " col_decimal, col_date, col_datetime) values (null, null, null,"
+                          " null, null, null)");
     if (!ok) {
         std::printf("[native] fixture setup failed, aborting native-type test\n");
         return false;
@@ -78,9 +74,8 @@ bool runNativeTypeTest(SQLHDBC dbc) {
     SQLHSTMT stmt = SQL_NULL_HSTMT;
     if (SQLAllocHandle(SQL_HANDLE_STMT, dbc, &stmt) != SQL_SUCCESS) return false;
 
-    const char* sql =
-        "select col_smallint, col_integer, col_bigint, col_decimal, col_date, col_datetime"
-        " from native_probe order by id";
+    const char* sql = "select col_smallint, col_integer, col_bigint, col_decimal, col_date, col_datetime"
+                      " from native_probe order by id";
     SQLRETURN rc = SQLExecDirect(stmt, reinterpret_cast<SQLCHAR*>(const_cast<char*>(sql)), SQL_NTS);
     if (rc != SQL_SUCCESS && rc != SQL_SUCCESS_WITH_INFO) {
         std::printf("[native] SQLExecDirect(select) failed rc=%d\n", static_cast<int>(rc));
@@ -120,31 +115,30 @@ bool runNativeTypeTest(SQLHDBC dbc) {
         std::printf("native row %d: smallint=%d integer=%d bigint=%lld decimal=%f date=%04d-%02d-%02d"
                     " ts=%04d-%02d-%02d %02d:%02d:%02d\n",
                     rowNum, static_cast<int>(smallintVal), static_cast<int>(integerVal),
-                    static_cast<long long>(bigintVal), decimalVal, dateVal.year, dateVal.month, dateVal.day,
-                    tsVal.year, tsVal.month, tsVal.day, tsVal.hour, tsVal.minute, tsVal.second);
+                    static_cast<long long>(bigintVal), decimalVal, dateVal.year, dateVal.month, dateVal.day, tsVal.year,
+                    tsVal.month, tsVal.day, tsVal.hour, tsVal.minute, tsVal.second);
         if (rowNum == 1) {
             expectEq("row1 smallint == 12345", smallintInd != SQL_NULL_DATA && smallintVal == 12345);
             expectEq("row1 integer == 1234567890", integerInd != SQL_NULL_DATA && integerVal == 1234567890);
             expectEq("row1 bigint == 123456789012345", bigintInd != SQL_NULL_DATA && bigintVal == 123456789012345LL);
             expectEq("row1 decimal ~= 12345.67",
-                      decimalInd != SQL_NULL_DATA && decimalVal > 12345.66 && decimalVal < 12345.68);
+                     decimalInd != SQL_NULL_DATA && decimalVal > 12345.66 && decimalVal < 12345.68);
             expectEq("row1 date == 2026-07-29",
-                      dateInd != SQL_NULL_DATA && dateVal.year == 2026 && dateVal.month == 7 && dateVal.day == 29);
+                     dateInd != SQL_NULL_DATA && dateVal.year == 2026 && dateVal.month == 7 && dateVal.day == 29);
             expectEq("row1 timestamp == 2026-07-29 12:34:56",
-                      tsInd != SQL_NULL_DATA && tsVal.year == 2026 && tsVal.month == 7 && tsVal.day == 29 &&
-                          tsVal.hour == 12 && tsVal.minute == 34 && tsVal.second == 56);
+                     tsInd != SQL_NULL_DATA && tsVal.year == 2026 && tsVal.month == 7 && tsVal.day == 29 &&
+                         tsVal.hour == 12 && tsVal.minute == 34 && tsVal.second == 56);
         } else if (rowNum == 2) {
             expectEq("row2 smallint == -12345", smallintInd != SQL_NULL_DATA && smallintVal == -12345);
             expectEq("row2 integer == -2147483000", integerInd != SQL_NULL_DATA && integerVal == -2147483000);
-            expectEq("row2 bigint == -123456789012345",
-                      bigintInd != SQL_NULL_DATA && bigintVal == -123456789012345LL);
+            expectEq("row2 bigint == -123456789012345", bigintInd != SQL_NULL_DATA && bigintVal == -123456789012345LL);
             expectEq("row2 decimal ~= -99.99",
-                      decimalInd != SQL_NULL_DATA && decimalVal > -100.0 && decimalVal < -99.98);
+                     decimalInd != SQL_NULL_DATA && decimalVal > -100.0 && decimalVal < -99.98);
             expectEq("row2 date == 2000-01-01",
-                      dateInd != SQL_NULL_DATA && dateVal.year == 2000 && dateVal.month == 1 && dateVal.day == 1);
+                     dateInd != SQL_NULL_DATA && dateVal.year == 2000 && dateVal.month == 1 && dateVal.day == 1);
             expectEq("row2 timestamp == 2000-01-01 00:00:00",
-                      tsInd != SQL_NULL_DATA && tsVal.year == 2000 && tsVal.month == 1 && tsVal.day == 1 &&
-                          tsVal.hour == 0 && tsVal.minute == 0 && tsVal.second == 0);
+                     tsInd != SQL_NULL_DATA && tsVal.year == 2000 && tsVal.month == 1 && tsVal.day == 1 &&
+                         tsVal.hour == 0 && tsVal.minute == 0 && tsVal.second == 0);
         } else if (rowNum == 3) {
             expectEq("row3 smallint is NULL", smallintInd == SQL_NULL_DATA);
             expectEq("row3 integer is NULL", integerInd == SQL_NULL_DATA);
@@ -242,7 +236,8 @@ bool runDiagnosticsTest(SQLHDBC dbc) {
             SQLGetDiagRec(SQL_HANDLE_STMT, stmt, 1, sqlState, &nativeError, message, sizeof(message), &textLength);
         expectEq("out-of-sequence SQLFetch has a diag record", diagRc == SQL_SUCCESS);
         std::printf("  out-of-sequence SQLFetch: SQLSTATE=%s: %s\n", sqlState, message);
-        expectEq("out-of-sequence SQLFetch SQLSTATE == HY010", std::strcmp(reinterpret_cast<char*>(sqlState), "HY010") == 0);
+        expectEq("out-of-sequence SQLFetch SQLSTATE == HY010",
+                 std::strcmp(reinterpret_cast<char*>(sqlState), "HY010") == 0);
         SQLFreeHandle(SQL_HANDLE_STMT, stmt);
     }
 
@@ -259,7 +254,8 @@ bool runDiagnosticsTest(SQLHDBC dbc) {
         SQLRETURN diagRc =
             SQLGetDiagRec(SQL_HANDLE_STMT, stmt, 1, sqlState, &nativeError, message, sizeof(message), &textLength);
         expectEq("out-of-sequence SQLExecute has a diag record", diagRc == SQL_SUCCESS);
-        expectEq("out-of-sequence SQLExecute SQLSTATE == HY010", std::strcmp(reinterpret_cast<char*>(sqlState), "HY010") == 0);
+        expectEq("out-of-sequence SQLExecute SQLSTATE == HY010",
+                 std::strcmp(reinterpret_cast<char*>(sqlState), "HY010") == 0);
         SQLFreeHandle(SQL_HANDLE_STMT, stmt);
     }
 
@@ -286,8 +282,7 @@ bool runBindParamTest(SQLHDBC dbc) {
     SQLHSTMT insStmt = SQL_NULL_HSTMT;
     SQLAllocHandle(SQL_HANDLE_STMT, dbc, &insStmt);
     const char* insSql = "insert into bind_probe (col_integer) values (?)";
-    SQLRETURN rc =
-        SQLPrepare(insStmt, reinterpret_cast<SQLCHAR*>(const_cast<char*>(insSql)), SQL_NTS);
+    SQLRETURN rc = SQLPrepare(insStmt, reinterpret_cast<SQLCHAR*>(const_cast<char*>(insSql)), SQL_NTS);
     expectEq("SQLPrepare(insert ... values (?)) succeeds", rc == SQL_SUCCESS);
 
     SQLINTEGER boundValue = 0;
@@ -355,13 +350,13 @@ bool runBindParamTest(SQLHDBC dbc) {
 
     SQLSMALLINT nullParamPlaceholder = 0;
     SQLLEN nullInd = SQL_NULL_DATA;
-    rc = SQLBindParameter(nullOrderStmt, 1, SQL_PARAM_INPUT, SQL_C_SSHORT, SQL_SMALLINT, 0, 0, &nullParamPlaceholder,
-                           0, &nullInd);
+    rc = SQLBindParameter(nullOrderStmt, 1, SQL_PARAM_INPUT, SQL_C_SSHORT, SQL_SMALLINT, 0, 0, &nullParamPlaceholder, 0,
+                          &nullInd);
     expectEq("SQLBindParameter(1, NULL smallint) succeeds", rc == SQL_SUCCESS);
     SQLINTEGER nullOrderIntVal = 99;
     SQLLEN nullOrderIntInd = 0;
     rc = SQLBindParameter(nullOrderStmt, 2, SQL_PARAM_INPUT, SQL_C_SLONG, SQL_INTEGER, 0, 0, &nullOrderIntVal, 0,
-                           &nullOrderIntInd);
+                          &nullOrderIntInd);
     expectEq("SQLBindParameter(2, integer 99) succeeds", rc == SQL_SUCCESS);
 
     rc = SQLExecute(nullOrderStmt);
@@ -428,8 +423,7 @@ bool runSmartLobBindTest(SQLHDBC dbc) {
     rc = SQLDescribeParam(insStmt, 2, &paramDataType, &paramSize, &paramDecimalDigits, &paramNullable);
     expectEq("SQLDescribeParam(2) succeeds", rc == SQL_SUCCESS);
     if (rc != SQL_SUCCESS) printDiag(SQL_HANDLE_STMT, insStmt, "insStmt");
-    expectEq("SQLDescribeParam(2) reports SQL_LONGVARBINARY for the blob column",
-             paramDataType == SQL_LONGVARBINARY);
+    expectEq("SQLDescribeParam(2) reports SQL_LONGVARBINARY for the blob column", paramDataType == SQL_LONGVARBINARY);
 
     SQLINTEGER idVal = 1;
     SQLLEN idInd = 0;
@@ -439,7 +433,7 @@ bool runSmartLobBindTest(SQLHDBC dbc) {
     std::string content1 = "smart lob bind through the real driver manager";
     SQLLEN contentInd = static_cast<SQLLEN>(content1.size());
     rc = SQLBindParameter(insStmt, 2, SQL_PARAM_INPUT, SQL_C_BINARY, SQL_LONGVARBINARY, 0, 0,
-                           const_cast<char*>(content1.data()), 0, &contentInd);
+                          const_cast<char*>(content1.data()), 0, &contentInd);
     expectEq("SQLBindParameter(2, blob content, SQL_LONGVARBINARY) succeeds", rc == SQL_SUCCESS);
 
     rc = SQLExecute(insStmt);
@@ -462,7 +456,7 @@ bool runSmartLobBindTest(SQLHDBC dbc) {
     }
     contentInd = static_cast<SQLLEN>(content3.size());
     rc = SQLBindParameter(insStmt, 2, SQL_PARAM_INPUT, SQL_C_BINARY, SQL_LONGVARBINARY, 0, 0,
-                           const_cast<char*>(content3.data()), 0, &contentInd);
+                          const_cast<char*>(content3.data()), 0, &contentInd);
     rc = SQLExecute(insStmt);
     expectEq("SQLExecute(insert with 70000-byte (multi-chunk LO_WRITE) smart-LOB bind, id=3) succeeds",
              rc == SQL_SUCCESS);
@@ -477,7 +471,7 @@ bool runSmartLobBindTest(SQLHDBC dbc) {
     rc = SQLExecDirect(selStmt, reinterpret_cast<SQLCHAR*>(const_cast<char*>(selSql)), SQL_NTS);
     expectEq("select-back after smart-LOB bind inserts succeeds", rc == SQL_SUCCESS);
 
-    static char buf[80000];  // fits content3 in one call
+    static char buf[80000]; // fits content3 in one call
     for (int expectedId = 1; expectedId <= 3; ++expectedId) {
         rc = SQLFetch(selStmt);
         expectEq(("row found for id=" + std::to_string(expectedId)).c_str(), rc == SQL_SUCCESS);
@@ -496,7 +490,7 @@ bool runSmartLobBindTest(SQLHDBC dbc) {
         } else {
             const std::string& expected = expectedId == 1 ? content1 : content3;
             bool matches = getRc == SQL_SUCCESS && bInd == static_cast<SQLLEN>(expected.size()) &&
-                            std::memcmp(buf, expected.data(), expected.size()) == 0;
+                           std::memcmp(buf, expected.data(), expected.size()) == 0;
             expectEq(("id=" + std::to_string(expectedId) + " blob content round-trips byte-exact").c_str(), matches);
         }
     }
@@ -514,8 +508,7 @@ bool runSmartLobBindTest(SQLHDBC dbc) {
     SQLSMALLINT clobParamDataType = 0;
     rc = SQLDescribeParam(clobStmt, 2, &clobParamDataType, &paramSize, &paramDecimalDigits, &paramNullable);
     expectEq("SQLDescribeParam(2) succeeds for clob column", rc == SQL_SUCCESS);
-    expectEq("SQLDescribeParam(2) reports SQL_LONGVARCHAR for the clob column",
-             clobParamDataType == SQL_LONGVARCHAR);
+    expectEq("SQLDescribeParam(2) reports SQL_LONGVARCHAR for the clob column", clobParamDataType == SQL_LONGVARCHAR);
 
     SQLINTEGER clobId = 10;
     SQLLEN clobIdInd = 0;
@@ -523,7 +516,7 @@ bool runSmartLobBindTest(SQLHDBC dbc) {
     std::string clobContent = "smart lob bind, clob column, through the real driver manager";
     SQLLEN clobContentInd = static_cast<SQLLEN>(clobContent.size());
     rc = SQLBindParameter(clobStmt, 2, SQL_PARAM_INPUT, SQL_C_CHAR, SQL_LONGVARCHAR, 0, 0,
-                           const_cast<char*>(clobContent.data()), 0, &clobContentInd);
+                          const_cast<char*>(clobContent.data()), 0, &clobContentInd);
     rc = SQLExecute(clobStmt);
     expectEq("SQLExecute(insert with clob smart-LOB bind) succeeds", rc == SQL_SUCCESS);
     if (rc != SQL_SUCCESS) printDiag(SQL_HANDLE_STMT, clobStmt, "clobStmt");
@@ -539,7 +532,7 @@ bool runSmartLobBindTest(SQLHDBC dbc) {
     SQLLEN clobFetchInd = 0;
     SQLRETURN clobGetRc = SQLGetData(clobSelStmt, 1, SQL_C_CHAR, buf, sizeof(buf), &clobFetchInd);
     bool clobMatches = clobGetRc == SQL_SUCCESS && clobFetchInd == static_cast<SQLLEN>(clobContent.size()) &&
-                        std::memcmp(buf, clobContent.data(), clobContent.size()) == 0;
+                       std::memcmp(buf, clobContent.data(), clobContent.size()) == 0;
     expectEq("clob content round-trips byte-exact", clobMatches);
     SQLFreeHandle(SQL_HANDLE_STMT, clobSelStmt);
 
@@ -608,8 +601,8 @@ bool runTransactionTest(SQLHENV env, SQLHDBC dbc, const std::string& connStr) {
     SQLCHAR outConnStr[1024];
     SQLSMALLINT outConnStrLen = 0;
     rc = SQLDriverConnect(dbc2, nullptr, reinterpret_cast<SQLCHAR*>(const_cast<char*>(connStr.c_str())),
-                           static_cast<SQLSMALLINT>(connStr.size()), outConnStr, sizeof(outConnStr), &outConnStrLen,
-                           SQL_DRIVER_NOPROMPT);
+                          static_cast<SQLSMALLINT>(connStr.size()), outConnStr, sizeof(outConnStr), &outConnStrLen,
+                          SQL_DRIVER_NOPROMPT);
     if (rc == SQL_SUCCESS || rc == SQL_SUCCESS_WITH_INFO) {
         expectEq("committed rows are visible from a separate connection", countTag(dbc2, "commit-me") == 2);
         SQLDisconnect(dbc2);
@@ -648,11 +641,11 @@ bool runTransactionTest(SQLHENV env, SQLHDBC dbc, const std::string& connStr) {
     SQLHDBC dbc3 = SQL_NULL_HDBC;
     SQLAllocHandle(SQL_HANDLE_DBC, env, &dbc3);
     rc = SQLDriverConnect(dbc3, nullptr, reinterpret_cast<SQLCHAR*>(const_cast<char*>(connStr.c_str())),
-                           static_cast<SQLSMALLINT>(connStr.size()), outConnStr, sizeof(outConnStr), &outConnStrLen,
-                           SQL_DRIVER_NOPROMPT);
+                          static_cast<SQLSMALLINT>(connStr.size()), outConnStr, sizeof(outConnStr), &outConnStrLen,
+                          SQL_DRIVER_NOPROMPT);
     if (rc == SQL_SUCCESS || rc == SQL_SUCCESS_WITH_INFO) {
         expectEq("autocommit ON->OFF->ON flip's row is visible from a separate connection",
-                  countTag(dbc3, "autocommit-flip") == 1);
+                 countTag(dbc3, "autocommit-flip") == 1);
         SQLDisconnect(dbc3);
     } else {
         expectEq("third connection for autocommit-flip check succeeded", false);
@@ -662,7 +655,7 @@ bool runTransactionTest(SQLHENV env, SQLHDBC dbc, const std::string& connStr) {
     // Back under autocommit ON: statements need no SQLEndTran at all.
     ok &= execDirect(dbc, "insert into txn_probe (tag) values ('plain-autocommit')");
     expectEq("plain autocommit insert is visible on the same connection with no SQLEndTran",
-              countTag(dbc, "plain-autocommit") == 1);
+             countTag(dbc, "plain-autocommit") == 1);
 
     // Disconnect with an open transaction must roll it back. A restore that dies
     // mid-batch should leave nothing applied.
@@ -670,8 +663,8 @@ bool runTransactionTest(SQLHENV env, SQLHDBC dbc, const std::string& connStr) {
         SQLHDBC dbc4 = SQL_NULL_HDBC;
         SQLAllocHandle(SQL_HANDLE_DBC, env, &dbc4);
         rc = SQLDriverConnect(dbc4, nullptr, reinterpret_cast<SQLCHAR*>(const_cast<char*>(connStr.c_str())),
-                               static_cast<SQLSMALLINT>(connStr.size()), outConnStr, sizeof(outConnStr),
-                               &outConnStrLen, SQL_DRIVER_NOPROMPT);
+                              static_cast<SQLSMALLINT>(connStr.size()), outConnStr, sizeof(outConnStr), &outConnStrLen,
+                              SQL_DRIVER_NOPROMPT);
         if (rc == SQL_SUCCESS || rc == SQL_SUCCESS_WITH_INFO) {
             rc = SQLSetConnectAttr(dbc4, SQL_ATTR_AUTOCOMMIT, reinterpret_cast<SQLPOINTER>(SQL_AUTOCOMMIT_OFF), 0);
             expectEq("dbc4 SQLSetConnectAttr(AUTOCOMMIT_OFF) succeeds", rc == SQL_SUCCESS);
@@ -687,11 +680,11 @@ bool runTransactionTest(SQLHENV env, SQLHDBC dbc, const std::string& connStr) {
         SQLHDBC dbc5 = SQL_NULL_HDBC;
         SQLAllocHandle(SQL_HANDLE_DBC, env, &dbc5);
         rc = SQLDriverConnect(dbc5, nullptr, reinterpret_cast<SQLCHAR*>(const_cast<char*>(connStr.c_str())),
-                               static_cast<SQLSMALLINT>(connStr.size()), outConnStr, sizeof(outConnStr),
-                               &outConnStrLen, SQL_DRIVER_NOPROMPT);
+                              static_cast<SQLSMALLINT>(connStr.size()), outConnStr, sizeof(outConnStr), &outConnStrLen,
+                              SQL_DRIVER_NOPROMPT);
         if (rc == SQL_SUCCESS || rc == SQL_SUCCESS_WITH_INFO) {
             expectEq("row from a transaction never SQLEndTran'd before SQLDisconnect was rolled back",
-                      countTag(dbc5, "disconnect-me") == 0);
+                     countTag(dbc5, "disconnect-me") == 0);
             SQLDisconnect(dbc5);
         } else {
             expectEq("fifth connection for disconnect-rollback check succeeded", false);
@@ -725,7 +718,7 @@ bool runCatalogTest(SQLHDBC dbc, const std::string& database) {
         SQLHSTMT stmt = SQL_NULL_HSTMT;
         SQLAllocHandle(SQL_HANDLE_STMT, dbc, &stmt);
         SQLRETURN rc = SQLTables(stmt, nullptr, 0, nullptr, 0,
-                                  reinterpret_cast<SQLCHAR*>(const_cast<char*>("catalog_probe")), SQL_NTS, nullptr, 0);
+                                 reinterpret_cast<SQLCHAR*>(const_cast<char*>("catalog_probe")), SQL_NTS, nullptr, 0);
         expectEq("SQLTables(TableName=catalog_probe) succeeds", rc == SQL_SUCCESS || rc == SQL_SUCCESS_WITH_INFO);
         if (rc != SQL_SUCCESS && rc != SQL_SUCCESS_WITH_INFO) printDiag(SQL_HANDLE_STMT, stmt, "SQLTables");
 
@@ -751,8 +744,9 @@ bool runCatalogTest(SQLHDBC dbc, const std::string& database) {
     {
         SQLHSTMT stmt = SQL_NULL_HSTMT;
         SQLAllocHandle(SQL_HANDLE_STMT, dbc, &stmt);
-        SQLRETURN rc = SQLTables(stmt, nullptr, 0, nullptr, 0,
-                                  reinterpret_cast<SQLCHAR*>(const_cast<char*>("catalog\\_probe%")), SQL_NTS, nullptr, 0);
+        SQLRETURN rc =
+            SQLTables(stmt, nullptr, 0, nullptr, 0, reinterpret_cast<SQLCHAR*>(const_cast<char*>("catalog\\_probe%")),
+                      SQL_NTS, nullptr, 0);
         expectEq("SQLTables(TableName=catalog\\_probe%) succeeds", rc == SQL_SUCCESS || rc == SQL_SUCCESS_WITH_INFO);
         char name[128] = {};
         SQLLEN nameInd = 0;
@@ -766,16 +760,16 @@ bool runCatalogTest(SQLHDBC dbc, const std::string& database) {
     {
         SQLHSTMT stmt = SQL_NULL_HSTMT;
         SQLAllocHandle(SQL_HANDLE_STMT, dbc, &stmt);
-        SQLRETURN rc = SQLTables(stmt, nullptr, 0, nullptr, 0,
-                                  reinterpret_cast<SQLCHAR*>(const_cast<char*>("catalog%")), SQL_NTS,
-                                  reinterpret_cast<SQLCHAR*>(const_cast<char*>("VIEW")), SQL_NTS);
+        SQLRETURN rc =
+            SQLTables(stmt, nullptr, 0, nullptr, 0, reinterpret_cast<SQLCHAR*>(const_cast<char*>("catalog%")), SQL_NTS,
+                      reinterpret_cast<SQLCHAR*>(const_cast<char*>("VIEW")), SQL_NTS);
         expectEq("SQLTables(TableType=VIEW) succeeds", rc == SQL_SUCCESS || rc == SQL_SUCCESS_WITH_INFO);
         char name[128] = {};
         SQLLEN nameInd = 0;
         SQLBindCol(stmt, 3, SQL_C_CHAR, name, sizeof(name), &nameInd);
         rc = SQLFetch(stmt);
         expectEq("TableType=VIEW filter finds exactly catalog_probe_v",
-                  rc == SQL_SUCCESS && nameInd != SQL_NULL_DATA && std::string("catalog_probe_v") == name);
+                 rc == SQL_SUCCESS && nameInd != SQL_NULL_DATA && std::string("catalog_probe_v") == name);
         rc = SQLFetch(stmt);
         expectEq("TableType=VIEW filter finds only that one row", rc == SQL_NO_DATA);
         SQLFreeHandle(SQL_HANDLE_STMT, stmt);
@@ -785,13 +779,13 @@ bool runCatalogTest(SQLHDBC dbc, const std::string& database) {
         SQLHSTMT stmt = SQL_NULL_HSTMT;
         SQLAllocHandle(SQL_HANDLE_STMT, dbc, &stmt);
         SQLRETURN rc = SQLTables(stmt, nullptr, 0, nullptr, 0,
-                                  reinterpret_cast<SQLCHAR*>(const_cast<char*>("systables")), SQL_NTS, nullptr, 0);
+                                 reinterpret_cast<SQLCHAR*>(const_cast<char*>("systables")), SQL_NTS, nullptr, 0);
         char type[128] = {};
         SQLLEN typeInd = 0;
         SQLBindCol(stmt, 4, SQL_C_CHAR, type, sizeof(type), &typeInd);
         rc = SQLFetch(stmt);
         expectEq("systables is reported as SYSTEM TABLE",
-                  rc == SQL_SUCCESS && typeInd != SQL_NULL_DATA && std::string("SYSTEM TABLE") == type);
+                 rc == SQL_SUCCESS && typeInd != SQL_NULL_DATA && std::string("SYSTEM TABLE") == type);
         SQLFreeHandle(SQL_HANDLE_STMT, stmt);
     }
 
@@ -814,8 +808,8 @@ bool runCatalogTest(SQLHDBC dbc, const std::string& database) {
         expectEq("SQLSetConnectAttr(AUTOCOMMIT_OFF) for catalog-under-transaction check succeeds", rc == SQL_SUCCESS);
         SQLHSTMT stmt = SQL_NULL_HSTMT;
         SQLAllocHandle(SQL_HANDLE_STMT, dbc, &stmt);
-        rc = SQLTables(stmt, nullptr, 0, nullptr, 0,
-                        reinterpret_cast<SQLCHAR*>(const_cast<char*>("catalog_probe")), SQL_NTS, nullptr, 0);
+        rc = SQLTables(stmt, nullptr, 0, nullptr, 0, reinterpret_cast<SQLCHAR*>(const_cast<char*>("catalog_probe")),
+                       SQL_NTS, nullptr, 0);
         expectEq("SQLTables succeeds under SQL_ATTR_AUTOCOMMIT_OFF", rc == SQL_SUCCESS || rc == SQL_SUCCESS_WITH_INFO);
         rc = SQLFetch(stmt);
         expectEq("SQLTables still finds catalog_probe under autocommit off", rc == SQL_SUCCESS);
@@ -839,10 +833,9 @@ bool runColumnsTest(SQLHDBC dbc, const std::string& database) {
     };
 
     ok &= execDirect(dbc, "drop table if exists columns_probe");
-    ok &= execDirect(dbc,
-                      "create table columns_probe (c_smallint smallint, c_integer integer not null,"
-                      " c_char char(20), c_decimal decimal(10,2), c_date date,"
-                      " c_datetime datetime year to second)");
+    ok &= execDirect(dbc, "create table columns_probe (c_smallint smallint, c_integer integer not null,"
+                          " c_char char(20), c_decimal decimal(10,2), c_date date,"
+                          " c_datetime datetime year to second)");
     if (!ok) {
         std::printf("[columns] fixture setup failed, aborting columns test\n");
         return false;
@@ -875,7 +868,7 @@ bool runColumnsTest(SQLHDBC dbc, const std::string& database) {
         SQLHSTMT stmt = SQL_NULL_HSTMT;
         SQLAllocHandle(SQL_HANDLE_STMT, dbc, &stmt);
         SQLRETURN rc = SQLColumns(stmt, nullptr, 0, nullptr, 0,
-                                   reinterpret_cast<SQLCHAR*>(const_cast<char*>("columns_probe")), SQL_NTS, nullptr, 0);
+                                  reinterpret_cast<SQLCHAR*>(const_cast<char*>("columns_probe")), SQL_NTS, nullptr, 0);
         expectEq("SQLColumns(TableName=columns_probe) succeeds", rc == SQL_SUCCESS || rc == SQL_SUCCESS_WITH_INFO);
         if (rc != SQL_SUCCESS && rc != SQL_SUCCESS_WITH_INFO) printDiag(SQL_HANDLE_STMT, stmt, "SQLColumns");
 
@@ -922,7 +915,7 @@ bool runColumnsTest(SQLHDBC dbc, const std::string& database) {
         expectEq("c_decimal: DATA_TYPE == SQL_DECIMAL", row.dataType == SQL_DECIMAL);
         expectEq("c_decimal: COLUMN_SIZE == 10 (precision)", row.columnSize == 10);
         expectEq("c_decimal: DECIMAL_DIGITS == 2 (scale)",
-                  row.decimalDigitsInd != SQL_NULL_DATA && row.decimalDigits == 2);
+                 row.decimalDigitsInd != SQL_NULL_DATA && row.decimalDigits == 2);
 
         rc = SQLFetch(stmt);
         expectEq("row 5 (c_date) found", rc == SQL_SUCCESS);
@@ -931,7 +924,7 @@ bool runColumnsTest(SQLHDBC dbc, const std::string& database) {
         expectEq("c_date: COLUMN_SIZE == 10", row.columnSize == 10);
         expectEq("c_date: SQL_DATA_TYPE == SQL_DATETIME", row.sqlDataType == SQL_DATETIME);
         expectEq("c_date: SQL_DATETIME_SUB == SQL_CODE_DATE",
-                  row.sqlDatetimeSubInd != SQL_NULL_DATA && row.sqlDatetimeSub == SQL_CODE_DATE);
+                 row.sqlDatetimeSubInd != SQL_NULL_DATA && row.sqlDatetimeSub == SQL_CODE_DATE);
 
         rc = SQLFetch(stmt);
         expectEq("row 6 (c_datetime) found", rc == SQL_SUCCESS);
@@ -940,7 +933,7 @@ bool runColumnsTest(SQLHDBC dbc, const std::string& database) {
         expectEq("c_datetime: COLUMN_SIZE == 19", row.columnSize == 19);
         expectEq("c_datetime: SQL_DATA_TYPE == SQL_DATETIME", row.sqlDataType == SQL_DATETIME);
         expectEq("c_datetime: SQL_DATETIME_SUB == SQL_CODE_TIMESTAMP",
-                  row.sqlDatetimeSubInd != SQL_NULL_DATA && row.sqlDatetimeSub == SQL_CODE_TIMESTAMP);
+                 row.sqlDatetimeSubInd != SQL_NULL_DATA && row.sqlDatetimeSub == SQL_CODE_TIMESTAMP);
 
         rc = SQLFetch(stmt);
         expectEq("exactly 6 columns for columns_probe", rc == SQL_NO_DATA);
@@ -952,16 +945,15 @@ bool runColumnsTest(SQLHDBC dbc, const std::string& database) {
         SQLHSTMT stmt = SQL_NULL_HSTMT;
         SQLAllocHandle(SQL_HANDLE_STMT, dbc, &stmt);
         SQLRETURN rc =
-            SQLColumns(stmt, nullptr, 0, nullptr, 0,
-                       reinterpret_cast<SQLCHAR*>(const_cast<char*>("columns_probe")), SQL_NTS,
-                       reinterpret_cast<SQLCHAR*>(const_cast<char*>("c_int%")), SQL_NTS);
+            SQLColumns(stmt, nullptr, 0, nullptr, 0, reinterpret_cast<SQLCHAR*>(const_cast<char*>("columns_probe")),
+                       SQL_NTS, reinterpret_cast<SQLCHAR*>(const_cast<char*>("c_int%")), SQL_NTS);
         expectEq("SQLColumns(ColumnName=c_int%) succeeds", rc == SQL_SUCCESS || rc == SQL_SUCCESS_WITH_INFO);
         char name[128] = {};
         SQLLEN nameInd = 0;
         SQLBindCol(stmt, 4, SQL_C_CHAR, name, sizeof(name), &nameInd);
         rc = SQLFetch(stmt);
         expectEq("ColumnName=c_int% finds exactly c_integer",
-                  rc == SQL_SUCCESS && nameInd != SQL_NULL_DATA && std::string("c_integer") == name);
+                 rc == SQL_SUCCESS && nameInd != SQL_NULL_DATA && std::string("c_integer") == name);
         rc = SQLFetch(stmt);
         expectEq("ColumnName=c_int% finds only that one column", rc == SQL_NO_DATA);
         SQLFreeHandle(SQL_HANDLE_STMT, stmt);
@@ -970,9 +962,9 @@ bool runColumnsTest(SQLHDBC dbc, const std::string& database) {
     {
         SQLHSTMT stmt = SQL_NULL_HSTMT;
         SQLAllocHandle(SQL_HANDLE_STMT, dbc, &stmt);
-        SQLRETURN rc = SQLColumns(stmt, nullptr, 0, nullptr, 0,
-                                   reinterpret_cast<SQLCHAR*>(const_cast<char*>("columns_probe")), SQL_NTS,
-                                   reinterpret_cast<SQLCHAR*>(const_cast<char*>("c_smallint")), SQL_NTS);
+        SQLRETURN rc =
+            SQLColumns(stmt, nullptr, 0, nullptr, 0, reinterpret_cast<SQLCHAR*>(const_cast<char*>("columns_probe")),
+                       SQL_NTS, reinterpret_cast<SQLCHAR*>(const_cast<char*>("c_smallint")), SQL_NTS);
         char cat[128] = {}, schem[128] = {};
         SQLLEN catInd = 0, schemInd = 0;
         SQLBindCol(stmt, 1, SQL_C_CHAR, cat, sizeof(cat), &catInd);
@@ -985,7 +977,7 @@ bool runColumnsTest(SQLHDBC dbc, const std::string& database) {
         SQLHSTMT stmt2 = SQL_NULL_HSTMT;
         SQLAllocHandle(SQL_HANDLE_STMT, dbc, &stmt2);
         rc = SQLColumns(stmt2, reinterpret_cast<SQLCHAR*>(const_cast<char*>("no_such_database")), SQL_NTS, nullptr, 0,
-                         reinterpret_cast<SQLCHAR*>(const_cast<char*>("columns_probe")), SQL_NTS, nullptr, 0);
+                        reinterpret_cast<SQLCHAR*>(const_cast<char*>("columns_probe")), SQL_NTS, nullptr, 0);
         expectEq("SQLColumns(CatalogName=no_such_database) succeeds", rc == SQL_SUCCESS || rc == SQL_SUCCESS_WITH_INFO);
         rc = SQLFetch(stmt2);
         expectEq("mismatched CatalogName returns zero rows", rc == SQL_NO_DATA);
@@ -1068,36 +1060,35 @@ bool runTypeInfoTest(SQLHDBC dbc) {
                 expectEq("integer: NULLABLE == SQL_NULLABLE", row.nullable == SQL_NULLABLE);
                 expectEq("integer: CASE_SENSITIVE == 0", row.caseSensitive == 0);
                 expectEq("integer: UNSIGNED_ATTRIBUTE == 0",
-                          row.unsignedAttrInd != SQL_NULL_DATA && row.unsignedAttr == 0);
+                         row.unsignedAttrInd != SQL_NULL_DATA && row.unsignedAttr == 0);
                 expectEq("integer: AUTO_UNIQUE_VALUE is NULL", row.autoUniqueInd == SQL_NULL_DATA);
             } else if (name == "serial") {
                 expectEq("serial: DATA_TYPE == SQL_INTEGER (collides with integer)", row.dataType == SQL_INTEGER);
-                expectEq("serial: AUTO_UNIQUE_VALUE == 1",
-                          row.autoUniqueInd != SQL_NULL_DATA && row.autoUnique == 1);
+                expectEq("serial: AUTO_UNIQUE_VALUE == 1", row.autoUniqueInd != SQL_NULL_DATA && row.autoUnique == 1);
             } else if (name == "varchar") {
                 foundChar = true;
-                expectEq("varchar: LITERAL_PREFIX == '", row.literalPrefixInd != SQL_NULL_DATA &&
-                                                              std::string(row.literalPrefix) == "'");
+                expectEq("varchar: LITERAL_PREFIX == '",
+                         row.literalPrefixInd != SQL_NULL_DATA && std::string(row.literalPrefix) == "'");
                 expectEq("varchar: CASE_SENSITIVE == 1", row.caseSensitive == 1);
                 expectEq("varchar: CREATE_PARAMS == max length",
-                          row.createParamsInd != SQL_NULL_DATA && std::string(row.createParams) == "max length");
+                         row.createParamsInd != SQL_NULL_DATA && std::string(row.createParams) == "max length");
             } else if (name == "date") {
                 foundDate = true;
                 expectEq("date: SQL_DATA_TYPE == SQL_DATETIME",
-                          row.sqlDataTypeInd != SQL_NULL_DATA && row.sqlDataType == SQL_DATETIME);
+                         row.sqlDataTypeInd != SQL_NULL_DATA && row.sqlDataType == SQL_DATETIME);
                 expectEq("date: SQL_DATETIME_SUB == SQL_CODE_DATE",
-                          row.sqlDatetimeSubInd != SQL_NULL_DATA && row.sqlDatetimeSub == SQL_CODE_DATE);
+                         row.sqlDatetimeSubInd != SQL_NULL_DATA && row.sqlDatetimeSub == SQL_CODE_DATE);
             } else if (name == "datetime") {
                 foundDatetime = true;
                 expectEq("datetime: SQL_DATA_TYPE == SQL_DATETIME",
-                          row.sqlDataTypeInd != SQL_NULL_DATA && row.sqlDataType == SQL_DATETIME);
+                         row.sqlDataTypeInd != SQL_NULL_DATA && row.sqlDataType == SQL_DATETIME);
                 expectEq("datetime: SQL_DATETIME_SUB == SQL_CODE_TIMESTAMP",
-                          row.sqlDatetimeSubInd != SQL_NULL_DATA && row.sqlDatetimeSub == SQL_CODE_TIMESTAMP);
+                         row.sqlDatetimeSubInd != SQL_NULL_DATA && row.sqlDatetimeSub == SQL_CODE_TIMESTAMP);
                 expectEq("datetime: SQL_DATETIME_SUB is not SQL_CODE_DATE (date/datetime are distinguishable)",
-                          row.sqlDatetimeSub != SQL_CODE_DATE);
+                         row.sqlDatetimeSub != SQL_CODE_DATE);
             } else {
                 expectEq((name + ": SQL_DATETIME_SUB is NULL (not a datetime type)").c_str(),
-                          row.sqlDatetimeSubInd == SQL_NULL_DATA);
+                         row.sqlDatetimeSubInd == SQL_NULL_DATA);
             }
         }
         expectEq("SQL_ALL_TYPES found an 'integer' row", foundInteger);
@@ -1187,8 +1178,8 @@ int main(int argc, char** argv) {
     SQLSMALLINT outConnStrLen = 0;
     std::printf("SQLDriverConnect: %s\n", connStr.c_str());
     rc = SQLDriverConnect(dbc, nullptr, reinterpret_cast<SQLCHAR*>(connStr.data()),
-                           static_cast<SQLSMALLINT>(connStr.size()), outConnStr, sizeof(outConnStr), &outConnStrLen,
-                           SQL_DRIVER_NOPROMPT);
+                          static_cast<SQLSMALLINT>(connStr.size()), outConnStr, sizeof(outConnStr), &outConnStrLen,
+                          SQL_DRIVER_NOPROMPT);
     std::printf("SQLDriverConnect rc=%d\n", static_cast<int>(rc));
     printDiag(SQL_HANDLE_DBC, dbc, "dbc");
     if (rc != SQL_SUCCESS && rc != SQL_SUCCESS_WITH_INFO) {
@@ -1222,7 +1213,7 @@ int main(int argc, char** argv) {
                 SQLSMALLINT colNameLen = 0, dataType = 0, decimalDigits = 0, nullable = 0;
                 SQLULEN colSize = 0;
                 rc = SQLDescribeCol(stmt, static_cast<SQLUSMALLINT>(i), colName, sizeof(colName), &colNameLen,
-                                     &dataType, &colSize, &decimalDigits, &nullable);
+                                    &dataType, &colSize, &decimalDigits, &nullable);
                 std::printf("SQLDescribeCol(%d) rc=%d name=\"%s\" nameLen=%d type=%d size=%lu\n", i,
                             static_cast<int>(rc), colName, static_cast<int>(colNameLen), static_cast<int>(dataType),
                             static_cast<unsigned long>(colSize));

@@ -84,7 +84,7 @@ private:
 
 struct ParamEncodeResult {
     bool ok = false;
-    grpc::Status error;  // meaningful only if !ok
+    grpc::Status error; // meaningful only if !ok
     ifxsqli::BindParam param;
 };
 
@@ -108,7 +108,8 @@ bool parseTimestampText(const std::string& s, SQL_TIMESTAMP_STRUCT& out) {
     int year, month, day, hour, minute, second;
     char fracBuf[16] = {};
     int consumed = 0;
-    int matched = std::sscanf(s.c_str(), "%d-%d-%d %d:%d:%d%n", &year, &month, &day, &hour, &minute, &second, &consumed);
+    int matched =
+        std::sscanf(s.c_str(), "%d-%d-%d %d:%d:%d%n", &year, &month, &day, &hour, &minute, &second, &consumed);
     if (matched != 6) return false;
     out.year = static_cast<SQLSMALLINT>(year);
     out.month = static_cast<SQLUSMALLINT>(month);
@@ -129,8 +130,7 @@ bool parseTimestampText(const std::string& s, SQL_TIMESTAMP_STRUCT& out) {
 
 ParamEncodeResult encodeScalarParam(SQLSMALLINT parameterType, const ifxagent::Value& value) {
     if (value.kind_case() != ifxagent::Value::kTextValue) {
-        return paramError(grpc::StatusCode::INVALID_ARGUMENT,
-                           "parameter_type expects a text_value, got bytes_value");
+        return paramError(grpc::StatusCode::INVALID_ARGUMENT, "parameter_type expects a text_value, got bytes_value");
     }
     const std::string& text = value.text_value();
 
@@ -145,13 +145,15 @@ ParamEncodeResult encodeScalarParam(SQLSMALLINT parameterType, const ifxagent::V
         case SQL_INTEGER: {
             SQLINTEGER v = 0;
             auto r = std::from_chars(text.data(), text.data() + text.size(), v);
-            if (r.ec != std::errc{}) return paramError(grpc::StatusCode::INVALID_ARGUMENT, "malformed SQL_INTEGER text");
+            if (r.ec != std::errc{})
+                return paramError(grpc::StatusCode::INVALID_ARGUMENT, "malformed SQL_INTEGER text");
             return finish(ifxodbc::encodeBindParam(SQL_C_SLONG, parameterType, &v, 0, 0, 0));
         }
         case SQL_SMALLINT: {
             SQLSMALLINT v = 0;
             auto r = std::from_chars(text.data(), text.data() + text.size(), v);
-            if (r.ec != std::errc{}) return paramError(grpc::StatusCode::INVALID_ARGUMENT, "malformed SQL_SMALLINT text");
+            if (r.ec != std::errc{})
+                return paramError(grpc::StatusCode::INVALID_ARGUMENT, "malformed SQL_SMALLINT text");
             return finish(ifxodbc::encodeBindParam(SQL_C_SSHORT, parameterType, &v, 0, 0, 0));
         }
         case SQL_BIGINT: {
@@ -173,7 +175,7 @@ ParamEncodeResult encodeScalarParam(SQLSMALLINT parameterType, const ifxagent::V
         case SQL_NUMERIC:
         case SQL_BIT:
             return finish(ifxodbc::encodeBindParam(SQL_C_CHAR, parameterType, const_cast<char*>(text.data()),
-                                                     static_cast<SQLLEN>(text.size()), 0, 0));
+                                                   static_cast<SQLLEN>(text.size()), 0, 0));
         case SQL_TYPE_DATE: {
             SQL_DATE_STRUCT ds{};
             if (!parseDateText(text, ds)) {
@@ -185,15 +187,15 @@ ParamEncodeResult encodeScalarParam(SQLSMALLINT parameterType, const ifxagent::V
             SQL_TIMESTAMP_STRUCT ts{};
             if (!parseTimestampText(text, ts)) {
                 return paramError(grpc::StatusCode::INVALID_ARGUMENT,
-                                   "malformed SQL_TYPE_TIMESTAMP text (want YYYY-MM-DD HH:MM:SS[.fraction])");
+                                  "malformed SQL_TYPE_TIMESTAMP text (want YYYY-MM-DD HH:MM:SS[.fraction])");
             }
             return finish(ifxodbc::encodeBindParam(SQL_C_TYPE_TIMESTAMP, parameterType, &ts, 0, 0, 0));
         }
         default:
             return paramError(grpc::StatusCode::UNIMPLEMENTED,
-                               "parameter_type " + std::to_string(parameterType) +
-                                   " not yet supported (INTERVAL bind is a deferred follow-on - see "
-                                   "ifx_agent.proto's Value comment)");
+                              "parameter_type " + std::to_string(parameterType) +
+                                  " not yet supported (INTERVAL bind is a deferred follow-on - see "
+                                  "ifx_agent.proto's Value comment)");
     }
 }
 
@@ -216,7 +218,7 @@ ifxsqli::BindParam buildSmartLobBindParam(std::span<const std::byte> locator, co
 }
 
 ParamEncodeResult encodeParam(const ifxagent::Param& param, const ifxsqli::ColumnDesc* targetColumn,
-                               ifxsqli::SqliConnection& conn, const std::optional<std::string>& tableName) {
+                              ifxsqli::SqliConnection& conn, const std::optional<std::string>& tableName) {
     auto parameterType = static_cast<SQLSMALLINT>(param.parameter_type());
 
     // The DESCRIBE parameter type decides between BYTE/TEXT and BLOB/CLOB.
@@ -236,8 +238,8 @@ ParamEncodeResult encodeParam(const ifxagent::Param& param, const ifxsqli::Colum
         }
         if (!tableName) {
             return paramError(grpc::StatusCode::FAILED_PRECONDITION,
-                               "cannot determine target table for smart LOB parameter (only a leading "
-                               "INSERT INTO <table> is currently supported)");
+                              "cannot determine target table for smart LOB parameter (only a leading "
+                              "INSERT INTO <table> is currently supported)");
         }
         const std::string& content = param.value().bytes_value();
         std::span<const std::byte> contentBytes(reinterpret_cast<const std::byte*>(content.data()), content.size());
@@ -250,7 +252,7 @@ ParamEncodeResult encodeParam(const ifxagent::Param& param, const ifxsqli::Colum
         auto ifxType = ifxodbc::ifxTypeForParameterType(parameterType);
         if (!ifxType) {
             return paramError(grpc::StatusCode::INVALID_ARGUMENT,
-                               "unsupported parameter_type " + std::to_string(parameterType) + " for NULL bind");
+                              "unsupported parameter_type " + std::to_string(parameterType) + " for NULL bind");
         }
         ifxsqli::BindParam p;
         p.ifxType = *ifxType;
@@ -268,12 +270,12 @@ ParamEncodeResult encodeParam(const ifxagent::Param& param, const ifxsqli::Colum
     if (parameterType == SQL_LONGVARBINARY || parameterType == SQL_LONGVARCHAR) {
         if (param.value().kind_case() != ifxagent::Value::kBytesValue) {
             return paramError(grpc::StatusCode::INVALID_ARGUMENT,
-                               "SQL_LONGVARBINARY/SQL_LONGVARCHAR expects bytes_value");
+                              "SQL_LONGVARBINARY/SQL_LONGVARCHAR expects bytes_value");
         }
         const std::string& bytes = param.value().bytes_value();
         SQLSMALLINT valueType = parameterType == SQL_LONGVARBINARY ? SQL_C_BINARY : SQL_C_CHAR;
         auto encoded = ifxodbc::encodeBindParam(valueType, parameterType, const_cast<char*>(bytes.data()),
-                                                 static_cast<SQLLEN>(bytes.size()), 0, 0);
+                                                static_cast<SQLLEN>(bytes.size()), 0, 0);
         return ParamEncodeResult{true, {}, std::move(encoded.param)};
     }
 
@@ -283,7 +285,7 @@ ParamEncodeResult encodeParam(const ifxagent::Param& param, const ifxsqli::Colum
 // Raw column to Cell: formatCellAsText for scalars, the real content for LOBs.
 
 grpc::Status fillCell(ifxagent::Cell* cell, const ifxsqli::ColumnDesc& col, std::span<const std::byte> raw,
-                       ifxsqli::SqliConnection& conn) {
+                      ifxsqli::SqliConnection& conn) {
     if (col.ifxType == ifxsqli::ifxtype::kByte || col.ifxType == ifxsqli::ifxtype::kText) {
         if (raw.size() != ifxsqli::kSimpleLobDescriptorSize) {
             return grpc::Status(grpc::StatusCode::INTERNAL, "malformed simple LOB descriptor");
@@ -336,7 +338,7 @@ grpc::Status fillCell(ifxagent::Cell* cell, const ifxsqli::ColumnDesc& col, std:
         case kBoolean: cell->set_sql_type(SQL_BIT); break;
         case kFloat: cell->set_sql_type(SQL_DOUBLE); break;
         case kSmallFloat: cell->set_sql_type(SQL_REAL); break;
-        default: break;  // INTERVAL and anything else stay 0
+        default: break; // INTERVAL and anything else stay 0
     }
     if (text->isNull) {
         cell->set_is_null(true);
@@ -391,8 +393,8 @@ public:
 
         if (static_cast<std::size_t>(req->params_size()) != stmt->paramCount()) {
             return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT,
-                                 "statement has " + std::to_string(stmt->paramCount()) +
-                                     " placeholder(s), " + std::to_string(req->params_size()) + " param(s) given");
+                                "statement has " + std::to_string(stmt->paramCount()) + " placeholder(s), " +
+                                    std::to_string(req->params_size()) + " param(s) given");
         }
 
         const auto& paramDescs = stmt->paramDescs();

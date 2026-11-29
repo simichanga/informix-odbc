@@ -9,14 +9,10 @@ namespace {
 
 DiagQueue* diagQueueFor(SQLSMALLINT handleType, SQLHANDLE handle) {
     switch (handleType) {
-        case SQL_HANDLE_ENV:
-            return handle ? &static_cast<OdbcEnv*>(handle)->diag : nullptr;
-        case SQL_HANDLE_DBC:
-            return handle ? &static_cast<OdbcConnection*>(handle)->diag : nullptr;
-        case SQL_HANDLE_STMT:
-            return handle ? &static_cast<OdbcStatement*>(handle)->diag : nullptr;
-        default:
-            return nullptr;
+        case SQL_HANDLE_ENV: return handle ? &static_cast<OdbcEnv*>(handle)->diag : nullptr;
+        case SQL_HANDLE_DBC: return handle ? &static_cast<OdbcConnection*>(handle)->diag : nullptr;
+        case SQL_HANDLE_STMT: return handle ? &static_cast<OdbcStatement*>(handle)->diag : nullptr;
+        default: return nullptr;
     }
 }
 
@@ -24,9 +20,9 @@ DiagQueue* diagQueueFor(SQLSMALLINT handleType, SQLHANDLE handle) {
 
 extern "C" {
 
-IFXODBC_EXPORT SQLRETURN SQL_API SQLGetDiagRec(SQLSMALLINT HandleType, SQLHANDLE Handle, SQLSMALLINT RecNumber, SQLCHAR* SQLState,
-                                 SQLINTEGER* NativeErrorPtr, SQLCHAR* MessageText, SQLSMALLINT BufferLength,
-                                 SQLSMALLINT* TextLengthPtr) {
+IFXODBC_EXPORT SQLRETURN SQL_API SQLGetDiagRec(SQLSMALLINT HandleType, SQLHANDLE Handle, SQLSMALLINT RecNumber,
+                                               SQLCHAR* SQLState, SQLINTEGER* NativeErrorPtr, SQLCHAR* MessageText,
+                                               SQLSMALLINT BufferLength, SQLSMALLINT* TextLengthPtr) {
     DiagQueue* diag = diagQueueFor(HandleType, Handle);
     if (!diag) return SQL_INVALID_HANDLE;
     return diag->getDiagRec(RecNumber, SQLState, NativeErrorPtr, MessageText, BufferLength, TextLengthPtr);
@@ -35,8 +31,8 @@ IFXODBC_EXPORT SQLRETURN SQL_API SQLGetDiagRec(SQLSMALLINT HandleType, SQLHANDLE
 // Header fields only (SQL_DIAG_NUMBER, SQL_DIAG_RETURNCODE). Record fields
 // are available through SQLGetDiagRec.
 IFXODBC_EXPORT SQLRETURN SQL_API SQLGetDiagField(SQLSMALLINT HandleType, SQLHANDLE Handle, SQLSMALLINT /*RecNumber*/,
-                                   SQLSMALLINT DiagIdentifier, SQLPOINTER DiagInfoPtr, SQLSMALLINT /*BufferLength*/,
-                                   SQLSMALLINT* StringLengthPtr) {
+                                                 SQLSMALLINT DiagIdentifier, SQLPOINTER DiagInfoPtr,
+                                                 SQLSMALLINT /*BufferLength*/, SQLSMALLINT* StringLengthPtr) {
     DiagQueue* diag = diagQueueFor(HandleType, Handle);
     if (!diag) return SQL_INVALID_HANDLE;
 

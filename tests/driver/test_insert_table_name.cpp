@@ -35,11 +35,11 @@ TEST_CASE("parseInsertTableName: rejects non-INSERT statements") {
 }
 
 TEST_CASE("parseInsertTableName: rejects malformed or incomplete INSERT text") {
-    CHECK(parseInsertTableName("insert foo (a) values (?)") == std::nullopt);          // missing "into"
-    CHECK(parseInsertTableName("insert into") == std::nullopt);                        // no table name at all
-    CHECK(parseInsertTableName("insert into ") == std::nullopt);                       // trailing whitespace only
-    CHECK(parseInsertTableName("insertinto foo (a) values (?)") == std::nullopt);      // "insert"/"into" must be
-                                                                                         // separate words
+    CHECK(parseInsertTableName("insert foo (a) values (?)") == std::nullopt);     // missing "into"
+    CHECK(parseInsertTableName("insert into") == std::nullopt);                   // no table name at all
+    CHECK(parseInsertTableName("insert into ") == std::nullopt);                  // trailing whitespace only
+    CHECK(parseInsertTableName("insertinto foo (a) values (?)") == std::nullopt); // "insert"/"into" must be
+                                                                                  // separate words
 }
 
 TEST_CASE("parseInsertTableName: table name immediately followed by '('") {

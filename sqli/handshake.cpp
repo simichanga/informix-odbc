@@ -3,9 +3,9 @@
 #include "sqli/byte_io.h"
 
 #if defined(_WIN32)
-#  include <windows.h>
+#include <windows.h>
 #else
-#  include <unistd.h>
+#include <unistd.h>
 #endif
 
 namespace ifxsqli {
@@ -14,12 +14,12 @@ namespace {
 
 // Wire dialect identifiers; the server rejects anything else.
 constexpr std::string_view kFloatType = "IEEEM";
-constexpr std::string_view kApplType = "sqlexec";      // padded to 12 bytes
+constexpr std::string_view kApplType = "sqlexec"; // padded to 12 bytes
 constexpr std::string_view kApplId = "sqli";
-constexpr std::string_view kProtSqliOl = "ol";          // padded to 8 bytes
-constexpr std::string_view kNetTlitcp = "tlitcp";       // padded to 8 bytes
+constexpr std::string_view kProtSqliOl = "ol";    // padded to 8 bytes
+constexpr std::string_view kNetTlitcp = "tlitcp"; // padded to 8 bytes
 constexpr std::uint32_t kProtocolLevel = 61;
-constexpr std::uint32_t kProtocolVersion = 316;         // echoed back as Cap_1
+constexpr std::uint32_t kProtocolVersion = 316; // echoed back as Cap_1
 constexpr std::uint16_t kTagAssoc = 100;
 constexpr std::uint16_t kTagAscBinary = 101;
 constexpr std::uint16_t kTagApplType = 108;
@@ -46,12 +46,9 @@ struct EnvVar {
     std::string_view value;
 };
 constexpr EnvVar kEnvVars[] = {
-    {"DBPATH", "."},
-    {"CLIENT_LOCALE", "en_US.utf8"},
-    {"CLNT_PAM_CAPABLE", "1"},
-    {"DBDATE", "Y4MD-"},
-    {"IFX_UPDDESC", "1"},
-    {"NODEFDAC", "no"},
+    {"DBPATH", "."},           {"CLIENT_LOCALE", "en_US.utf8"},
+    {"CLNT_PAM_CAPABLE", "1"}, {"DBDATE", "Y4MD-"},
+    {"IFX_UPDDESC", "1"},      {"NODEFDAC", "no"},
 };
 
 std::vector<std::byte> encodeConnectBlob(const ConnectParams& params) {
@@ -168,7 +165,8 @@ std::expected<ConnectResult, Error> recvConnectResponse(TcpSocket& sock) {
         std::uint8_t slType = r.u8();
 
         if (slType == kSlTypeRedirect) {
-            return std::unexpected(Error{ErrorKind::Server, "server requested HA/connection-manager redirect (unsupported)"});
+            return std::unexpected(
+                Error{ErrorKind::Server, "server requested HA/connection-manager redirect (unsupported)"});
         }
         if (slType != kSlTypeConAcc && slType != kSlTypeConAccWithErr) {
             return std::unexpected(Error{ErrorKind::Protocol, "unexpected SLType in connect response"});
@@ -215,8 +213,8 @@ std::expected<ConnectResult, Error> recvConnectResponse(TcpSocket& sock) {
         }
 
         if (slType == kSlTypeConAccWithErr && svcError != 0) {
-            return std::unexpected(Error{ErrorKind::Server, "server rejected connection (svcError=" +
-                                                                  std::to_string(svcError) + ")"});
+            return std::unexpected(
+                Error{ErrorKind::Server, "server rejected connection (svcError=" + std::to_string(svcError) + ")"});
         }
         return result;
     } catch (const ProtocolError& e) {

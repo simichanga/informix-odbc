@@ -27,9 +27,15 @@ void printColumnValue(ifxsqli::SqliConnection& conn, const ifxsqli::ColumnDesc& 
                             kSimpleLobDescriptorSize);
                 return;
             }
-            if (isSimpleLobNull(bytes)) { std::printf("NULL"); return; }
+            if (isSimpleLobNull(bytes)) {
+                std::printf("NULL");
+                return;
+            }
             auto content = conn.fetchSimpleLob(bytes);
-            if (!content) { std::printf("<error fetching simple LOB: %s>", content.error().message.c_str()); return; }
+            if (!content) {
+                std::printf("<error fetching simple LOB: %s>", content.error().message.c_str());
+                return;
+            }
             if (col.ifxType == ifxtype::kText) {
                 std::printf("\"%.*s\"", static_cast<int>(content->size()),
                             reinterpret_cast<const char*>(content->data()));
@@ -41,60 +47,108 @@ void printColumnValue(ifxsqli::SqliConnection& conn, const ifxsqli::ColumnDesc& 
         }
         case ifxtype::kSmallInt: {
             auto v = decodeSmallInt(bytes);
-            if (!v) { std::printf("<error: %s>", v.error().message.c_str()); return; }
-            if (!*v) { std::printf("NULL"); return; }
+            if (!v) {
+                std::printf("<error: %s>", v.error().message.c_str());
+                return;
+            }
+            if (!*v) {
+                std::printf("NULL");
+                return;
+            }
             std::printf("%d", **v);
             return;
         }
         case ifxtype::kInteger:
         case ifxtype::kSerial: {
             auto v = decodeInteger(bytes);
-            if (!v) { std::printf("<error: %s>", v.error().message.c_str()); return; }
-            if (!*v) { std::printf("NULL"); return; }
+            if (!v) {
+                std::printf("<error: %s>", v.error().message.c_str());
+                return;
+            }
+            if (!*v) {
+                std::printf("NULL");
+                return;
+            }
             std::printf("%d", **v);
             return;
         }
         case ifxtype::kBigInt:
         case ifxtype::kBigSerial: {
             auto v = decodeBigInt(bytes);
-            if (!v) { std::printf("<error: %s>", v.error().message.c_str()); return; }
-            if (!*v) { std::printf("NULL"); return; }
+            if (!v) {
+                std::printf("<error: %s>", v.error().message.c_str());
+                return;
+            }
+            if (!*v) {
+                std::printf("NULL");
+                return;
+            }
             std::printf("%lld", static_cast<long long>(**v));
             return;
         }
         case ifxtype::kFloat: {
             auto v = decodeFloat(bytes);
-            if (!v) { std::printf("<error: %s>", v.error().message.c_str()); return; }
-            if (!*v) { std::printf("NULL"); return; }
+            if (!v) {
+                std::printf("<error: %s>", v.error().message.c_str());
+                return;
+            }
+            if (!*v) {
+                std::printf("NULL");
+                return;
+            }
             std::printf("%g", **v);
             return;
         }
         case ifxtype::kSmallFloat: {
             auto v = decodeSmallFloat(bytes);
-            if (!v) { std::printf("<error: %s>", v.error().message.c_str()); return; }
-            if (!*v) { std::printf("NULL"); return; }
+            if (!v) {
+                std::printf("<error: %s>", v.error().message.c_str());
+                return;
+            }
+            if (!*v) {
+                std::printf("NULL");
+                return;
+            }
             std::printf("%g", static_cast<double>(**v));
             return;
         }
         case ifxtype::kChar: {
             auto v = decodeChar(bytes);
-            if (!v) { std::printf("<error: %s>", v.error().message.c_str()); return; }
-            if (!*v) { std::printf("NULL"); return; }
+            if (!v) {
+                std::printf("<error: %s>", v.error().message.c_str());
+                return;
+            }
+            if (!*v) {
+                std::printf("NULL");
+                return;
+            }
             std::printf("\"%s\"", (*v)->c_str());
             return;
         }
         case ifxtype::kVarchar:
         case ifxtype::kNVarchar: {
             auto v = decodeVarchar(bytes);
-            if (!v) { std::printf("<error: %s>", v.error().message.c_str()); return; }
-            if (!*v) { std::printf("NULL"); return; }
+            if (!v) {
+                std::printf("<error: %s>", v.error().message.c_str());
+                return;
+            }
+            if (!*v) {
+                std::printf("NULL");
+                return;
+            }
             std::printf("\"%s\"", (*v)->c_str());
             return;
         }
         case ifxtype::kDate: {
             auto v = decodeDateUnixDays(bytes);
-            if (!v) { std::printf("<error: %s>", v.error().message.c_str()); return; }
-            if (!*v) { std::printf("NULL"); return; }
+            if (!v) {
+                std::printf("<error: %s>", v.error().message.c_str());
+                return;
+            }
+            if (!*v) {
+                std::printf("NULL");
+                return;
+            }
             std::printf("<%d unix days>", **v);
             return;
         }
@@ -102,16 +156,28 @@ void printColumnValue(ifxsqli::SqliConnection& conn, const ifxsqli::ColumnDesc& 
             unsigned precision = (col.encodedLength >> 8) & 0xFF;
             unsigned scale = col.encodedLength & 0xFF;
             auto v = decodeDecimal(bytes, precision, scale);
-            if (!v) { std::printf("<error: %s>", v.error().message.c_str()); return; }
-            if (!*v) { std::printf("NULL"); return; }
+            if (!v) {
+                std::printf("<error: %s>", v.error().message.c_str());
+                return;
+            }
+            if (!*v) {
+                std::printf("NULL");
+                return;
+            }
             std::printf("%s", (*v)->c_str());
             return;
         }
         case ifxtype::kBoolean: {
             if (col.extendedTypeName == "blob" || col.extendedTypeName == "clob") {
-                if (bytes.empty()) { std::printf("<error: empty smart LOB column>"); return; }
+                if (bytes.empty()) {
+                    std::printf("<error: empty smart LOB column>");
+                    return;
+                }
                 bool isNull = bytes[0] == std::byte{1};
-                if (isNull) { std::printf("NULL"); return; }
+                if (isNull) {
+                    std::printf("NULL");
+                    return;
+                }
                 auto content = conn.fetchSmartLob(bytes.subspan(1));
                 if (!content) {
                     std::printf("<error fetching smart LOB: %s>", content.error().message.c_str());
@@ -127,17 +193,29 @@ void printColumnValue(ifxsqli::SqliConnection& conn, const ifxsqli::ColumnDesc& 
                 return;
             }
             auto v = decodeBoolean(bytes);
-            if (!v) { std::printf("<error: %s>", v.error().message.c_str()); return; }
-            if (!*v) { std::printf("NULL"); return; }
+            if (!v) {
+                std::printf("<error: %s>", v.error().message.c_str());
+                return;
+            }
+            if (!*v) {
+                std::printf("NULL");
+                return;
+            }
             std::printf("%s", **v ? "true" : "false");
             return;
         }
         case ifxtype::kDatetime: {
             auto v = decodeDatetime(bytes, col.encodedLength);
-            if (!v) { std::printf("<error: %s>", v.error().message.c_str()); return; }
-            if (!*v) { std::printf("NULL"); return; }
-            std::printf("%04d-%02d-%02d %02d:%02d:%02d", (*v)->year, (*v)->month, (*v)->day, (*v)->hour,
-                        (*v)->minute, (*v)->second);
+            if (!v) {
+                std::printf("<error: %s>", v.error().message.c_str());
+                return;
+            }
+            if (!*v) {
+                std::printf("NULL");
+                return;
+            }
+            std::printf("%04d-%02d-%02d %02d:%02d:%02d", (*v)->year, (*v)->month, (*v)->day, (*v)->hour, (*v)->minute,
+                        (*v)->second);
             if ((*v)->fractionDigits > 0) {
                 std::printf(".%0*d", (*v)->fractionDigits, (*v)->fraction);
             }
@@ -147,8 +225,14 @@ void printColumnValue(ifxsqli::SqliConnection& conn, const ifxsqli::ColumnDesc& 
             unsigned startCode = (col.encodedLength >> 4) & 0xF;
             if (startCode <= 2) {
                 auto v = decodeIntervalYearMonth(bytes, col.encodedLength);
-                if (!v) { std::printf("<error: %s>", v.error().message.c_str()); return; }
-                if (!*v) { std::printf("NULL"); return; }
+                if (!v) {
+                    std::printf("<error: %s>", v.error().message.c_str());
+                    return;
+                }
+                if (!*v) {
+                    std::printf("NULL");
+                    return;
+                }
                 std::int64_t months = **v;
                 bool negative = months < 0;
                 if (negative) months = -months;
@@ -157,8 +241,14 @@ void printColumnValue(ifxsqli::SqliConnection& conn, const ifxsqli::ColumnDesc& 
                 return;
             }
             auto v = decodeIntervalDayFraction(bytes, col.encodedLength);
-            if (!v) { std::printf("<error: %s>", v.error().message.c_str()); return; }
-            if (!*v) { std::printf("NULL"); return; }
+            if (!v) {
+                std::printf("<error: %s>", v.error().message.c_str());
+                return;
+            }
+            if (!*v) {
+                std::printf("NULL");
+                return;
+            }
             const auto& iv = **v;
             // Only the qualifier's fields, leading one unpadded.
             unsigned endCode = col.encodedLength & 0xF;
@@ -188,8 +278,7 @@ void printColumnValue(ifxsqli::SqliConnection& conn, const ifxsqli::ColumnDesc& 
             }
             return;
         }
-        default:
-            break;
+        default: break;
     }
     std::printf("0x");
     for (auto b : bytes) std::printf("%02x", std::to_integer<unsigned char>(b));
@@ -251,15 +340,15 @@ int main(int argc, char** argv) {
 
         std::printf("columns:\n");
         for (const auto& col : stmt->columns()) {
-            std::printf("  %-20s type=%d%s encodedLength=%u extendedId=%u owner=\"%s\" name=\"%s\"\n",
-                        col.name.c_str(), col.ifxType, col.notNull ? " NOT NULL" : "", col.encodedLength,
-                        col.extendedId, col.extendedOwnerName.c_str(), col.extendedTypeName.c_str());
+            std::printf("  %-20s type=%d%s encodedLength=%u extendedId=%u owner=\"%s\" name=\"%s\"\n", col.name.c_str(),
+                        col.ifxType, col.notNull ? " NOT NULL" : "", col.encodedLength, col.extendedId,
+                        col.extendedOwnerName.c_str(), col.extendedTypeName.c_str());
         }
         std::printf("paramDescs (statementType=%d, paramCount=%zu):\n", stmt->statementType(), stmt->paramCount());
         for (const auto& col : stmt->paramDescs()) {
-            std::printf("  %-20s type=%d%s encodedLength=%u extendedId=%u owner=\"%s\" name=\"%s\"\n",
-                        col.name.c_str(), col.ifxType, col.notNull ? " NOT NULL" : "", col.encodedLength,
-                        col.extendedId, col.extendedOwnerName.c_str(), col.extendedTypeName.c_str());
+            std::printf("  %-20s type=%d%s encodedLength=%u extendedId=%u owner=\"%s\" name=\"%s\"\n", col.name.c_str(),
+                        col.ifxType, col.notNull ? " NOT NULL" : "", col.encodedLength, col.extendedId,
+                        col.extendedOwnerName.c_str(), col.extendedTypeName.c_str());
         }
         if (!stmt->paramDescs().empty()) {
             std::printf("(param describe test - skipping execute)\n");

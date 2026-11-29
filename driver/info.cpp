@@ -36,7 +36,7 @@ void markSupported(SQLUSMALLINT* bitmap, SQLUSMALLINT functionId) {
 extern "C" {
 
 IFXODBC_EXPORT SQLRETURN SQL_API SQLGetInfo(SQLHDBC ConnectionHandle, SQLUSMALLINT InfoType, SQLPOINTER InfoValuePtr,
-                              SQLSMALLINT BufferLength, SQLSMALLINT* StringLengthPtr) {
+                                            SQLSMALLINT BufferLength, SQLSMALLINT* StringLengthPtr) {
     auto* conn = static_cast<OdbcConnection*>(ConnectionHandle);
     if (!conn) return SQL_INVALID_HANDLE;
     conn->diag.clear();
@@ -48,66 +48,52 @@ IFXODBC_EXPORT SQLRETURN SQL_API SQLGetInfo(SQLHDBC ConnectionHandle, SQLUSMALLI
 #else
             return writeString(InfoValuePtr, BufferLength, StringLengthPtr, "libifxodbc.so");
 #endif
-        case SQL_DRIVER_VER:
-            return writeString(InfoValuePtr, BufferLength, StringLengthPtr, "00.01.0000");
-        case SQL_DRIVER_ODBC_VER:
-            return writeString(InfoValuePtr, BufferLength, StringLengthPtr, "03.80");
-        case SQL_DBMS_NAME:
-            return writeString(InfoValuePtr, BufferLength, StringLengthPtr, "Informix Dynamic Server");
+        case SQL_DRIVER_VER: return writeString(InfoValuePtr, BufferLength, StringLengthPtr, "00.01.0000");
+        case SQL_DRIVER_ODBC_VER: return writeString(InfoValuePtr, BufferLength, StringLengthPtr, "03.80");
+        case SQL_DBMS_NAME: return writeString(InfoValuePtr, BufferLength, StringLengthPtr, "Informix Dynamic Server");
         case SQL_DBMS_VER:
             if (conn->connected && conn->sqli) {
                 return writeString(InfoValuePtr, BufferLength, StringLengthPtr,
-                                    conn->sqli->serverInfo().serverVersion.c_str());
+                                   conn->sqli->serverInfo().serverVersion.c_str());
             }
             return writeString(InfoValuePtr, BufferLength, StringLengthPtr, "unknown");
-        case SQL_DATA_SOURCE_NAME:
-            return writeString(InfoValuePtr, BufferLength, StringLengthPtr, "");
-        case SQL_IDENTIFIER_QUOTE_CHAR:
-            return writeString(InfoValuePtr, BufferLength, StringLengthPtr, "\"");
-        case SQL_SEARCH_PATTERN_ESCAPE:
-            return writeString(InfoValuePtr, BufferLength, StringLengthPtr, "\\");
-        case SQL_CATALOG_NAME_SEPARATOR:
-            return writeString(InfoValuePtr, BufferLength, StringLengthPtr, ".");
+        case SQL_DATA_SOURCE_NAME: return writeString(InfoValuePtr, BufferLength, StringLengthPtr, "");
+        case SQL_IDENTIFIER_QUOTE_CHAR: return writeString(InfoValuePtr, BufferLength, StringLengthPtr, "\"");
+        case SQL_SEARCH_PATTERN_ESCAPE: return writeString(InfoValuePtr, BufferLength, StringLengthPtr, "\\");
+        case SQL_CATALOG_NAME_SEPARATOR: return writeString(InfoValuePtr, BufferLength, StringLengthPtr, ".");
         case SQL_TXN_CAPABLE:
             // Must not be SQL_TC_NONE: unixODBC checks this before forwarding SQLEndTran.
             // DDL inside a transaction is untested, so only DML is claimed.
             return writeNumeric<SQLUSMALLINT>(InfoValuePtr, StringLengthPtr, SQL_TC_DML);
-        case SQL_GETDATA_EXTENSIONS:
-            return writeNumeric<SQLUINTEGER>(InfoValuePtr, StringLengthPtr, 0);
-        case SQL_MAX_COLUMN_NAME_LEN:
-            return writeNumeric<SQLUSMALLINT>(InfoValuePtr, StringLengthPtr, 128);
+        case SQL_GETDATA_EXTENSIONS: return writeNumeric<SQLUINTEGER>(InfoValuePtr, StringLengthPtr, 0);
+        case SQL_MAX_COLUMN_NAME_LEN: return writeNumeric<SQLUSMALLINT>(InfoValuePtr, StringLengthPtr, 128);
         case SQL_CURSOR_COMMIT_BEHAVIOR:
         case SQL_CURSOR_ROLLBACK_BEHAVIOR:
             return writeNumeric<SQLUSMALLINT>(InfoValuePtr, StringLengthPtr, SQL_CB_PRESERVE);
         case SQL_DEFAULT_TXN_ISOLATION:
             return writeNumeric<SQLUINTEGER>(InfoValuePtr, StringLengthPtr, SQL_TXN_READ_COMMITTED);
-        case SQL_ACTIVE_ENVIRONMENTS:
-            return writeNumeric<SQLUSMALLINT>(InfoValuePtr, StringLengthPtr, 0);
-        default:
-            postDriverError(conn->diag, "HY096", "unsupported SQLGetInfo InfoType");
-            return SQL_ERROR;
+        case SQL_ACTIVE_ENVIRONMENTS: return writeNumeric<SQLUSMALLINT>(InfoValuePtr, StringLengthPtr, 0);
+        default: postDriverError(conn->diag, "HY096", "unsupported SQLGetInfo InfoType"); return SQL_ERROR;
     }
 }
 
-IFXODBC_EXPORT SQLRETURN SQL_API SQLGetFunctions(SQLHDBC ConnectionHandle, SQLUSMALLINT FunctionId, SQLUSMALLINT* SupportedPtr) {
+IFXODBC_EXPORT SQLRETURN SQL_API SQLGetFunctions(SQLHDBC ConnectionHandle, SQLUSMALLINT FunctionId,
+                                                 SQLUSMALLINT* SupportedPtr) {
     auto* conn = static_cast<OdbcConnection*>(ConnectionHandle);
     if (!conn) return SQL_INVALID_HANDLE;
     conn->diag.clear();
     if (!SupportedPtr) return SQL_ERROR;
 
     static constexpr SQLUSMALLINT kImplemented[] = {
-        SQL_API_SQLALLOCHANDLE,     SQL_API_SQLFREEHANDLE,      SQL_API_SQLSETENVATTR,
-        SQL_API_SQLGETENVATTR,      SQL_API_SQLSETCONNECTATTR,  SQL_API_SQLGETCONNECTATTR,
-        SQL_API_SQLDRIVERCONNECT,   SQL_API_SQLDISCONNECT,      SQL_API_SQLGETDIAGREC,
-        SQL_API_SQLGETDIAGFIELD,    SQL_API_SQLGETINFO,         SQL_API_SQLGETFUNCTIONS,
-        SQL_API_SQLPREPARE,         SQL_API_SQLEXECUTE,         SQL_API_SQLEXECDIRECT,
-        SQL_API_SQLNUMRESULTCOLS,   SQL_API_SQLDESCRIBECOL,     SQL_API_SQLCOLATTRIBUTE,
-        SQL_API_SQLCOLATTRIBUTES,
-        SQL_API_SQLBINDCOL,         SQL_API_SQLFETCH,           SQL_API_SQLGETDATA,
-        SQL_API_SQLFREESTMT,        SQL_API_SQLROWCOUNT,        SQL_API_SQLSETSTMTATTR,
-        SQL_API_SQLGETSTMTATTR,     SQL_API_SQLCANCEL,          SQL_API_SQLBINDPARAMETER,
-        SQL_API_SQLENDTRAN,         SQL_API_SQLTABLES,          SQL_API_SQLCOLUMNS,
-        SQL_API_SQLGETTYPEINFO,     SQL_API_SQLNUMPARAMS,       SQL_API_SQLDESCRIBEPARAM,
+        SQL_API_SQLALLOCHANDLE,    SQL_API_SQLFREEHANDLE,     SQL_API_SQLSETENVATTR,    SQL_API_SQLGETENVATTR,
+        SQL_API_SQLSETCONNECTATTR, SQL_API_SQLGETCONNECTATTR, SQL_API_SQLDRIVERCONNECT, SQL_API_SQLDISCONNECT,
+        SQL_API_SQLGETDIAGREC,     SQL_API_SQLGETDIAGFIELD,   SQL_API_SQLGETINFO,       SQL_API_SQLGETFUNCTIONS,
+        SQL_API_SQLPREPARE,        SQL_API_SQLEXECUTE,        SQL_API_SQLEXECDIRECT,    SQL_API_SQLNUMRESULTCOLS,
+        SQL_API_SQLDESCRIBECOL,    SQL_API_SQLCOLATTRIBUTE,   SQL_API_SQLCOLATTRIBUTES, SQL_API_SQLBINDCOL,
+        SQL_API_SQLFETCH,          SQL_API_SQLGETDATA,        SQL_API_SQLFREESTMT,      SQL_API_SQLROWCOUNT,
+        SQL_API_SQLSETSTMTATTR,    SQL_API_SQLGETSTMTATTR,    SQL_API_SQLCANCEL,        SQL_API_SQLBINDPARAMETER,
+        SQL_API_SQLENDTRAN,        SQL_API_SQLTABLES,         SQL_API_SQLCOLUMNS,       SQL_API_SQLGETTYPEINFO,
+        SQL_API_SQLNUMPARAMS,      SQL_API_SQLDESCRIBEPARAM,
     };
     auto isImplemented = [](SQLUSMALLINT id) {
         for (auto f : kImplemented) {

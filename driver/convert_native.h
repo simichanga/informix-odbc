@@ -22,8 +22,8 @@ namespace ifxodbc {
 enum class NativeConvertStatus {
     kOk,
     kNull,
-    kOverflow,     // source value doesn't fit in the requested C type - maps to 22003
-    kUnsupported,  // this (source Informix type, target C type) pairing isn't implemented - maps to HYC00
+    kOverflow,    // source value doesn't fit in the requested C type - maps to 22003
+    kUnsupported, // this (source Informix type, target C type) pairing isn't implemented - maps to HYC00
 };
 
 struct NativeConvertResult {
@@ -36,8 +36,8 @@ struct NativeConvertResult {
 /// Decodes `raw` and writes it to the application buffer as `targetType`. The
 /// outer error is a malformed wire value; `status` reports NULL, overflow or an
 /// unsupported conversion for the caller to map to a SQLSTATE.
-[[nodiscard]] std::expected<NativeConvertResult, ifxsqli::Error> writeNativeCell(
-    const ifxsqli::ColumnDesc& col, std::span<const std::byte> raw, SQLSMALLINT targetType,
-    SQLPOINTER targetValuePtr, SQLLEN bufferLength, SQLLEN* strLenOrIndPtr);
+[[nodiscard]] std::expected<NativeConvertResult, ifxsqli::Error>
+writeNativeCell(const ifxsqli::ColumnDesc& col, std::span<const std::byte> raw, SQLSMALLINT targetType,
+                SQLPOINTER targetValuePtr, SQLLEN bufferLength, SQLLEN* strLenOrIndPtr);
 
 } // namespace ifxodbc

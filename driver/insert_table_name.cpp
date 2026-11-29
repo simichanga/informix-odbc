@@ -17,8 +17,7 @@ std::optional<std::string> parseInsertTableName(const std::string& sql) {
             if (std::tolower(static_cast<unsigned char>(sql[i + k])) != word[k]) return false;
         }
         std::size_t after = i + word.size();
-        if (after < sql.size() &&
-            (std::isalnum(static_cast<unsigned char>(sql[after])) || sql[after] == '_')) {
+        if (after < sql.size() && (std::isalnum(static_cast<unsigned char>(sql[after])) || sql[after] == '_')) {
             return false;
         }
         i = after;

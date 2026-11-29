@@ -7,8 +7,8 @@ using namespace ifxodbc;
 
 extern "C" {
 
-IFXODBC_EXPORT SQLRETURN SQL_API SQLSetStmtAttr(SQLHSTMT StatementHandle, SQLINTEGER /*Attribute*/, SQLPOINTER /*ValuePtr*/,
-                                  SQLINTEGER /*StringLength*/) {
+IFXODBC_EXPORT SQLRETURN SQL_API SQLSetStmtAttr(SQLHSTMT StatementHandle, SQLINTEGER /*Attribute*/,
+                                                SQLPOINTER /*ValuePtr*/, SQLINTEGER /*StringLength*/) {
     auto* s = static_cast<OdbcStatement*>(StatementHandle);
     if (!s) return SQL_INVALID_HANDLE;
     s->diag.clear();
@@ -16,7 +16,7 @@ IFXODBC_EXPORT SQLRETURN SQL_API SQLSetStmtAttr(SQLHSTMT StatementHandle, SQLINT
 }
 
 IFXODBC_EXPORT SQLRETURN SQL_API SQLGetStmtAttr(SQLHSTMT StatementHandle, SQLINTEGER Attribute, SQLPOINTER ValuePtr,
-                                  SQLINTEGER /*BufferLength*/, SQLINTEGER* StringLengthPtr) {
+                                                SQLINTEGER /*BufferLength*/, SQLINTEGER* StringLengthPtr) {
     auto* s = static_cast<OdbcStatement*>(StatementHandle);
     if (!s) return SQL_INVALID_HANDLE;
     s->diag.clear();
@@ -30,8 +30,7 @@ IFXODBC_EXPORT SQLRETURN SQL_API SQLGetStmtAttr(SQLHSTMT StatementHandle, SQLINT
             if (ValuePtr) *static_cast<SQLULEN*>(ValuePtr) = 1;
             if (StringLengthPtr) *StringLengthPtr = sizeof(SQLULEN);
             return SQL_SUCCESS;
-        default:
-            return SQL_SUCCESS;
+        default: return SQL_SUCCESS;
     }
 }
 

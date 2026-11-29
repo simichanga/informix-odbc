@@ -6,8 +6,7 @@
 namespace ifxodbc {
 
 SQLRETURN DiagQueue::getDiagRec(SQLSMALLINT recNumber, SQLCHAR* sqlState, SQLINTEGER* nativeErrorPtr,
-                                SQLCHAR* messageText, SQLSMALLINT bufferLength,
-                                SQLSMALLINT* textLengthPtr) const {
+                                SQLCHAR* messageText, SQLSMALLINT bufferLength, SQLSMALLINT* textLengthPtr) const {
     if (recNumber < 1) return SQL_ERROR;
     auto index = static_cast<std::size_t>(recNumber - 1);
     if (index >= records_.size()) return SQL_NO_DATA;

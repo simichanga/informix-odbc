@@ -47,7 +47,7 @@ SQLRETURN connectWithAttrs(OdbcConnection& conn, const std::map<std::string, std
 extern "C" {
 
 IFXODBC_EXPORT SQLRETURN SQL_API SQLSetEnvAttr(SQLHENV EnvironmentHandle, SQLINTEGER Attribute, SQLPOINTER ValuePtr,
-                                 SQLINTEGER /*StringLength*/) {
+                                               SQLINTEGER /*StringLength*/) {
     auto* env = static_cast<OdbcEnv*>(EnvironmentHandle);
     if (!env) return SQL_INVALID_HANDLE;
     env->diag.clear();
@@ -61,7 +61,7 @@ IFXODBC_EXPORT SQLRETURN SQL_API SQLSetEnvAttr(SQLHENV EnvironmentHandle, SQLINT
 }
 
 IFXODBC_EXPORT SQLRETURN SQL_API SQLGetEnvAttr(SQLHENV EnvironmentHandle, SQLINTEGER Attribute, SQLPOINTER ValuePtr,
-                                 SQLINTEGER /*BufferLength*/, SQLINTEGER* StringLengthPtr) {
+                                               SQLINTEGER /*BufferLength*/, SQLINTEGER* StringLengthPtr) {
     auto* env = static_cast<OdbcEnv*>(EnvironmentHandle);
     if (!env) return SQL_INVALID_HANDLE;
     env->diag.clear();
@@ -75,7 +75,7 @@ IFXODBC_EXPORT SQLRETURN SQL_API SQLGetEnvAttr(SQLHENV EnvironmentHandle, SQLINT
 }
 
 IFXODBC_EXPORT SQLRETURN SQL_API SQLSetConnectAttr(SQLHDBC ConnectionHandle, SQLINTEGER Attribute, SQLPOINTER ValuePtr,
-                                     SQLINTEGER /*StringLength*/) {
+                                                   SQLINTEGER /*StringLength*/) {
     auto* conn = static_cast<OdbcConnection*>(ConnectionHandle);
     if (!conn) return SQL_INVALID_HANDLE;
     conn->diag.clear();
@@ -110,7 +110,7 @@ IFXODBC_EXPORT SQLRETURN SQL_API SQLSetConnectAttr(SQLHDBC ConnectionHandle, SQL
 }
 
 IFXODBC_EXPORT SQLRETURN SQL_API SQLGetConnectAttr(SQLHDBC ConnectionHandle, SQLINTEGER Attribute, SQLPOINTER ValuePtr,
-                                     SQLINTEGER /*BufferLength*/, SQLINTEGER* StringLengthPtr) {
+                                                   SQLINTEGER /*BufferLength*/, SQLINTEGER* StringLengthPtr) {
     auto* conn = static_cast<OdbcConnection*>(ConnectionHandle);
     if (!conn) return SQL_INVALID_HANDLE;
     conn->diag.clear();
@@ -124,15 +124,14 @@ IFXODBC_EXPORT SQLRETURN SQL_API SQLGetConnectAttr(SQLHDBC ConnectionHandle, SQL
             if (ValuePtr) *static_cast<SQLUINTEGER*>(ValuePtr) = conn->loginTimeoutSec;
             if (StringLengthPtr) *StringLengthPtr = sizeof(SQLUINTEGER);
             return SQL_SUCCESS;
-        default:
-            return SQL_ERROR;
+        default: return SQL_ERROR;
     }
 }
 
-IFXODBC_EXPORT SQLRETURN SQL_API SQLDriverConnect(SQLHDBC ConnectionHandle, SQLHWND /*WindowHandle*/, SQLCHAR* InConnectionString,
-                                    SQLSMALLINT StringLength1, SQLCHAR* OutConnectionString,
-                                    SQLSMALLINT BufferLength, SQLSMALLINT* StringLength2Ptr,
-                                    SQLUSMALLINT /*DriverCompletion*/) {
+IFXODBC_EXPORT SQLRETURN SQL_API SQLDriverConnect(SQLHDBC ConnectionHandle, SQLHWND /*WindowHandle*/,
+                                                  SQLCHAR* InConnectionString, SQLSMALLINT StringLength1,
+                                                  SQLCHAR* OutConnectionString, SQLSMALLINT BufferLength,
+                                                  SQLSMALLINT* StringLength2Ptr, SQLUSMALLINT /*DriverCompletion*/) {
     auto* conn = static_cast<OdbcConnection*>(ConnectionHandle);
     if (!conn) return SQL_INVALID_HANDLE;
     conn->diag.clear();
@@ -141,10 +140,10 @@ IFXODBC_EXPORT SQLRETURN SQL_API SQLDriverConnect(SQLHDBC ConnectionHandle, SQLH
         return SQL_ERROR;
     }
 
-    std::string_view connStr =
-        (StringLength1 == SQL_NTS)
-            ? std::string_view(reinterpret_cast<const char*>(InConnectionString))
-            : std::string_view(reinterpret_cast<const char*>(InConnectionString), static_cast<std::size_t>(StringLength1));
+    std::string_view connStr = (StringLength1 == SQL_NTS)
+                                   ? std::string_view(reinterpret_cast<const char*>(InConnectionString))
+                                   : std::string_view(reinterpret_cast<const char*>(InConnectionString),
+                                                      static_cast<std::size_t>(StringLength1));
 
     auto attrs = parseConnectionString(connStr);
     SQLRETURN rc = connectWithAttrs(*conn, attrs);
@@ -161,14 +160,13 @@ IFXODBC_EXPORT SQLRETURN SQL_API SQLDriverConnect(SQLHDBC ConnectionHandle, SQLH
 }
 
 IFXODBC_EXPORT SQLRETURN SQL_API SQLConnect(SQLHDBC ConnectionHandle, SQLCHAR* ServerName, SQLSMALLINT /*NameLength1*/,
-                              SQLCHAR* UserName, SQLSMALLINT /*NameLength2*/, SQLCHAR* Authentication,
-                              SQLSMALLINT /*NameLength3*/) {
+                                            SQLCHAR* UserName, SQLSMALLINT /*NameLength2*/, SQLCHAR* Authentication,
+                                            SQLSMALLINT /*NameLength3*/) {
     auto* conn = static_cast<OdbcConnection*>(ConnectionHandle);
     if (!conn) return SQL_INVALID_HANDLE;
     conn->diag.clear();
 
-    postDriverError(conn->diag, "HYC00",
-                     "SQLConnect (DSN-based connect) is not yet implemented; use SQLDriverConnect");
+    postDriverError(conn->diag, "HYC00", "SQLConnect (DSN-based connect) is not yet implemented; use SQLDriverConnect");
     (void)ServerName;
     (void)UserName;
     (void)Authentication;

@@ -68,10 +68,16 @@ std::expected<std::optional<std::int32_t>, Error> decodeInteger(std::span<const 
     return v;
 }
 
-std::vector<std::byte> encodeInteger(std::int32_t v) { return writeBigEndian<std::int32_t>(v); }
+std::vector<std::byte> encodeInteger(std::int32_t v) {
+    return writeBigEndian<std::int32_t>(v);
+}
 
-std::vector<std::byte> encodeSmallInt(std::int16_t v) { return writeBigEndian<std::int16_t>(v); }
-std::vector<std::byte> encodeBigInt(std::int64_t v) { return writeBigEndian<std::int64_t>(v); }
+std::vector<std::byte> encodeSmallInt(std::int16_t v) {
+    return writeBigEndian<std::int16_t>(v);
+}
+std::vector<std::byte> encodeBigInt(std::int64_t v) {
+    return writeBigEndian<std::int64_t>(v);
+}
 
 std::vector<std::byte> encodeChar(std::string_view s) {
     auto lengthBytes = writeBigEndian<std::uint16_t>(static_cast<std::uint16_t>(s.size()));
@@ -93,7 +99,10 @@ std::expected<std::optional<double>, Error> decodeFloat(std::span<const std::byt
     if (raw.size() != 8) return std::unexpected(Error{ErrorKind::Protocol, "FLOAT: expected 8 bytes"});
     bool allOnes = true;
     for (auto b : raw) {
-        if (b != std::byte{0xFF}) { allOnes = false; break; }
+        if (b != std::byte{0xFF}) {
+            allOnes = false;
+            break;
+        }
     }
     if (allOnes) return std::nullopt;
     auto bits = readBigEndian<std::uint64_t>(raw);
@@ -104,14 +113,19 @@ std::expected<std::optional<float>, Error> decodeSmallFloat(std::span<const std:
     if (raw.size() != 4) return std::unexpected(Error{ErrorKind::Protocol, "SMALLFLOAT: expected 4 bytes"});
     bool allOnes = true;
     for (auto b : raw) {
-        if (b != std::byte{0xFF}) { allOnes = false; break; }
+        if (b != std::byte{0xFF}) {
+            allOnes = false;
+            break;
+        }
     }
     if (allOnes) return std::nullopt;
     auto bits = readBigEndian<std::uint32_t>(raw);
     return std::bit_cast<float>(bits);
 }
 
-std::vector<std::byte> encodeFloat(double v) { return writeBigEndian<std::int64_t>(std::bit_cast<std::int64_t>(v)); }
+std::vector<std::byte> encodeFloat(double v) {
+    return writeBigEndian<std::int64_t>(std::bit_cast<std::int64_t>(v));
+}
 
 std::vector<std::byte> encodeSmallFloat(float v) {
     return writeBigEndian<std::int32_t>(std::bit_cast<std::int32_t>(v));
@@ -170,9 +184,8 @@ std::vector<std::byte> encodeDateUnixDays(std::int32_t unixDays) {
 
 namespace {
 
-std::expected<std::optional<std::vector<int>>, Error> decodePackedDigits(std::span<const std::byte> raw,
-                                                                            bool allowNegative, int* signOut,
-                                                                            int* trueExpOut) {
+std::expected<std::optional<std::vector<int>>, Error>
+decodePackedDigits(std::span<const std::byte> raw, bool allowNegative, int* signOut, int* trueExpOut) {
     if (raw.empty()) return std::unexpected(Error{ErrorKind::Protocol, "packed decimal: empty buffer"});
     if (allZero(raw)) return std::nullopt;
 
@@ -197,7 +210,7 @@ std::expected<std::optional<std::vector<int>>, Error> decodePackedDigits(std::sp
 } // namespace
 
 std::expected<std::optional<std::string>, Error> decodeDecimal(std::span<const std::byte> raw, unsigned precision,
-                                                                  unsigned scale) {
+                                                               unsigned scale) {
     std::size_t expectedMantissa = (precision + 1) / 2;
     if (raw.size() != 1 + expectedMantissa) {
         return std::unexpected(Error{ErrorKind::Protocol, "DECIMAL: buffer size doesn't match precision"});
@@ -211,7 +224,10 @@ std::expected<std::optional<std::string>, Error> decodeDecimal(std::span<const s
 
     bool isZero = true;
     for (int d : digits) {
-        if (d != 0) { isZero = false; break; }
+        if (d != 0) {
+            isZero = false;
+            break;
+        }
     }
     if (isZero) {
         // Zero is exponent 0x80 with an all-zero mantissa.
@@ -377,7 +393,7 @@ std::expected<DatetimeQualifier, Error> parseDatetimeQualifier(std::uint32_t enc
 } // namespace
 
 std::expected<std::optional<DatetimeValue>, Error> decodeDatetime(std::span<const std::byte> raw,
-                                                                     std::uint32_t encodedLength) {
+                                                                  std::uint32_t encodedLength) {
     auto qualifierR = parseDatetimeQualifier(encodedLength);
     if (!qualifierR) return std::unexpected(qualifierR.error());
     auto [totalDigits, start, end, fractionDigits] = *qualifierR;
@@ -436,8 +452,7 @@ std::expected<std::optional<DatetimeValue>, Error> decodeDatetime(std::span<cons
     return result;
 }
 
-std::expected<std::vector<std::byte>, Error> encodeDatetime(const DatetimeValue& value,
-                                                                std::uint32_t encodedLength) {
+std::expected<std::vector<std::byte>, Error> encodeDatetime(const DatetimeValue& value, std::uint32_t encodedLength) {
     auto qualifierR = parseDatetimeQualifier(encodedLength);
     if (!qualifierR) return std::unexpected(qualifierR.error());
     unsigned start = qualifierR->start;
@@ -498,9 +513,8 @@ struct IntervalDigits {
     std::string digits; // 2*expectedMantissa chars, caller trims per field
 };
 
-std::expected<std::optional<IntervalDigits>, Error> decodeIntervalDigits(std::span<const std::byte> raw,
-                                                                            unsigned totalDigits, unsigned end,
-                                                                            std::size_t expectedMantissa) {
+std::expected<std::optional<IntervalDigits>, Error>
+decodeIntervalDigits(std::span<const std::byte> raw, unsigned totalDigits, unsigned end, std::size_t expectedMantissa) {
     if (raw.size() != 1 + expectedMantissa) {
         return std::unexpected(Error{ErrorKind::Protocol, "INTERVAL: buffer size doesn't match qualifier"});
     }
@@ -543,7 +557,7 @@ std::string_view trimLeadingField(std::string_view rawSlice, unsigned leadingWid
 } // namespace
 
 std::expected<std::optional<std::int64_t>, Error> decodeIntervalYearMonth(std::span<const std::byte> raw,
-                                                                             std::uint32_t encodedLength) {
+                                                                          std::uint32_t encodedLength) {
     unsigned totalDigits = (encodedLength >> 8) & 0xFF;
     unsigned qualifierByte = encodedLength & 0xFF;
     unsigned start = (qualifierByte >> 4) & 0xF;
@@ -582,8 +596,8 @@ std::expected<std::optional<std::int64_t>, Error> decodeIntervalYearMonth(std::s
     return months;
 }
 
-std::expected<std::optional<IntervalDayFractionValue>, Error> decodeIntervalDayFraction(
-    std::span<const std::byte> raw, std::uint32_t encodedLength) {
+std::expected<std::optional<IntervalDayFractionValue>, Error> decodeIntervalDayFraction(std::span<const std::byte> raw,
+                                                                                        std::uint32_t encodedLength) {
     unsigned totalDigits = (encodedLength >> 8) & 0xFF;
     unsigned qualifierByte = encodedLength & 0xFF;
     unsigned start = (qualifierByte >> 4) & 0xF;
@@ -685,8 +699,7 @@ std::vector<std::byte> packIntervalMantissa(std::vector<int> mantissa, int sign,
 
 } // namespace
 
-std::expected<std::vector<std::byte>, Error> encodeIntervalYearMonth(std::int64_t months,
-                                                                         std::uint32_t encodedLength) {
+std::expected<std::vector<std::byte>, Error> encodeIntervalYearMonth(std::int64_t months, std::uint32_t encodedLength) {
     unsigned totalDigits = (encodedLength >> 8) & 0xFF;
     unsigned qualifierByte = encodedLength & 0xFF;
     unsigned start = (qualifierByte >> 4) & 0xF;
@@ -717,7 +730,7 @@ std::expected<std::vector<std::byte>, Error> encodeIntervalYearMonth(std::int64_
 }
 
 std::expected<std::vector<std::byte>, Error> encodeIntervalDayFraction(const IntervalDayFractionValue& value,
-                                                                           std::uint32_t encodedLength) {
+                                                                       std::uint32_t encodedLength) {
     unsigned totalDigits = (encodedLength >> 8) & 0xFF;
     unsigned qualifierByte = encodedLength & 0xFF;
     unsigned start = (qualifierByte >> 4) & 0xF;

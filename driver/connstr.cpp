@@ -65,7 +65,7 @@ std::map<std::string, std::string> parseConnectionString(std::string_view s) {
 }
 
 std::string lookupAny(const std::map<std::string, std::string>& attrs, std::initializer_list<const char*> names,
-                       std::string fallback) {
+                      std::string fallback) {
     for (const char* name : names) {
         auto it = attrs.find(name);
         if (it != attrs.end()) return it->second;

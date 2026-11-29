@@ -33,7 +33,7 @@ void check(const char* label, bool condition) {
 // via a fresh, independent connection - so a commit test can confirm the
 // row is visible outside the connection that made it, not just to itself.
 [[nodiscard]] std::expected<std::int64_t, Error> countRows(const std::string& host, int port,
-                                                             const ConnectParams& params, const std::string& tag) {
+                                                           const ConnectParams& params, const std::string& tag) {
     auto conn = SqliConnection::connect(host, port, params);
     if (!conn) return std::unexpected(conn.error());
 

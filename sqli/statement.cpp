@@ -49,20 +49,18 @@ std::expected<std::string, Error> readIfxChar2(TcpSocket& sock) {
 // Splits a TUPLE payload into per-column slices. An unknown type is an error
 // rather than a guess, because one wrong width misaligns every later column.
 std::expected<std::vector<std::vector<std::byte>>, Error> splitRow(std::span<const std::byte> row,
-                                                                     const std::vector<ColumnDesc>& columns) {
+                                                                   const std::vector<ColumnDesc>& columns) {
     std::vector<std::vector<std::byte>> result;
     result.reserve(columns.size());
     std::size_t offset = 0;
     for (const auto& col : columns) {
         std::size_t width = 0;
         switch (col.ifxType) {
-            case ifxtype::kChar:               // CHAR(n): fixed width
+            case ifxtype::kChar: // CHAR(n): fixed width
                 width = col.encodedLength;
                 break;
             case ifxtype::kByte:
-            case ifxtype::kText:
-                width = col.encodedLength;
-                break;
+            case ifxtype::kText: width = col.encodedLength; break;
             case ifxtype::kBoolean: {
                 // BLOB/CLOB: null flag, u32 length, then the 72-byte locator (length 0
                 // and no payload when NULL).
@@ -84,20 +82,14 @@ std::expected<std::vector<std::vector<std::byte>>, Error> splitRow(std::span<con
                 width = (row[offset] == std::byte{1}) ? 5 : 6;
                 break;
             }
-            case ifxtype::kSmallInt:
-                width = 2;
-                break;
+            case ifxtype::kSmallInt: width = 2; break;
             case ifxtype::kInteger:
             case ifxtype::kSerial:
             case ifxtype::kDate:
-            case ifxtype::kSmallFloat:
-                width = 4;
-                break;
+            case ifxtype::kSmallFloat: width = 4; break;
             case ifxtype::kBigInt:
             case ifxtype::kBigSerial:
-            case ifxtype::kFloat:
-                width = 8;
-                break;
+            case ifxtype::kFloat: width = 8; break;
             case ifxtype::kVarchar:
             case ifxtype::kNVarchar: {
                 if (offset >= row.size()) {
@@ -106,12 +98,12 @@ std::expected<std::vector<std::vector<std::byte>>, Error> splitRow(std::span<con
                 width = 1 + static_cast<std::size_t>(std::to_integer<unsigned char>(row[offset]));
                 break;
             }
-            case ifxtype::kDecimal: {  // 1 exponent byte + ceil(precision/2) mantissa bytes
+            case ifxtype::kDecimal: { // 1 exponent byte + ceil(precision/2) mantissa bytes
                 unsigned precision = (col.encodedLength >> 8) & 0xFF;
                 width = 1 + (precision + 1) / 2;
                 break;
             }
-            case ifxtype::kDatetime: {  // 1 exponent byte + ceil(totalDigits/2) mantissa bytes
+            case ifxtype::kDatetime: { // 1 exponent byte + ceil(totalDigits/2) mantissa bytes
                 unsigned totalDigits = (col.encodedLength >> 8) & 0xFF;
                 width = 1 + (totalDigits + 1) / 2;
                 break;
@@ -134,14 +126,13 @@ std::expected<std::vector<std::vector<std::byte>>, Error> splitRow(std::span<con
             }
             default:
                 return std::unexpected(
-                    Error{ErrorKind::Protocol,
-                          "unsupported column type " + std::to_string(col.ifxType)});
+                    Error{ErrorKind::Protocol, "unsupported column type " + std::to_string(col.ifxType)});
         }
         if (offset + width > row.size()) {
             return std::unexpected(Error{ErrorKind::Protocol, "row data shorter than column layout implies"});
         }
         result.emplace_back(row.begin() + static_cast<std::ptrdiff_t>(offset),
-                             row.begin() + static_cast<std::ptrdiff_t>(offset + width));
+                            row.begin() + static_cast<std::ptrdiff_t>(offset + width));
         offset += width;
     }
     return result;
@@ -315,8 +306,8 @@ std::expected<void, Error> SqliStatement::fetchNextBatch() {
         w.u16(1); // direction: 1 = fetch
         w.u16(static_cast<std::uint16_t>(columns_.size()));
         for (const auto& col : columns_) {
-            bool extended = col.extendedId != 0 && col.ifxType != ifxtype::kVarchar &&
-                             col.ifxType != ifxtype::kNVarchar;
+            bool extended =
+                col.extendedId != 0 && col.ifxType != ifxtype::kVarchar && col.ifxType != ifxtype::kNVarchar;
             if (extended) {
                 std::uint16_t remapped;
                 switch (col.extendedId) {
@@ -418,7 +409,7 @@ std::expected<bool, Error> SqliStatement::processResponseBatch() {
                 if (!sid) return std::unexpected(sid.error());
                 statementId_ = *sid;
 
-                if (auto estCost = readU32(sock); !estCost) return std::unexpected(estCost.error()); // unused
+                if (auto estCost = readU32(sock); !estCost) return std::unexpected(estCost.error());       // unused
                 if (auto tupleSize = readU16(sock); !tupleSize) return std::unexpected(tupleSize.error()); // unused
 
                 auto nfields = readU16(sock);
@@ -439,14 +430,18 @@ std::expected<bool, Error> SqliStatement::processResponseBatch() {
                 columns_.resize(*nfields);
                 for (std::uint16_t i = 0; i < *nfields; ++i) {
                     if (wide) {
-                        if (!readU32(sock)) return std::unexpected(Error{ErrorKind::Transport, "read failed (field index)"});
+                        if (!readU32(sock))
+                            return std::unexpected(Error{ErrorKind::Transport, "read failed (field index)"});
                     } else {
-                        if (!readU16(sock)) return std::unexpected(Error{ErrorKind::Transport, "read failed (field index)"});
+                        if (!readU16(sock))
+                            return std::unexpected(Error{ErrorKind::Transport, "read failed (field index)"});
                     }
                     if (wide) {
-                        if (!readU32(sock)) return std::unexpected(Error{ErrorKind::Transport, "read failed (column start)"});
+                        if (!readU32(sock))
+                            return std::unexpected(Error{ErrorKind::Transport, "read failed (column start)"});
                     } else {
-                        if (!readU16(sock)) return std::unexpected(Error{ErrorKind::Transport, "read failed (column start)"});
+                        if (!readU16(sock))
+                            return std::unexpected(Error{ErrorKind::Transport, "read failed (column start)"});
                     }
 
                     auto colType = readU16(sock);
@@ -464,9 +459,12 @@ std::expected<bool, Error> SqliStatement::processResponseBatch() {
                         auto extName = readIfxChar2(sock);
                         if (!extName) return std::unexpected(extName.error());
                         columns_[i].extendedTypeName = *extName;
-                        if (!readU16(sock)) return std::unexpected(Error{ErrorKind::Transport, "read failed (reference)"});
-                        if (!readU16(sock)) return std::unexpected(Error{ErrorKind::Transport, "read failed (alignment)"});
-                        if (!readU32(sock)) return std::unexpected(Error{ErrorKind::Transport, "read failed (source type)"});
+                        if (!readU16(sock))
+                            return std::unexpected(Error{ErrorKind::Transport, "read failed (reference)"});
+                        if (!readU16(sock))
+                            return std::unexpected(Error{ErrorKind::Transport, "read failed (alignment)"});
+                        if (!readU32(sock))
+                            return std::unexpected(Error{ErrorKind::Transport, "read failed (source type)"});
 
                         auto encLen = readU32(sock);
                         if (!encLen) return std::unexpected(encLen.error());

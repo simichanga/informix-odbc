@@ -19,16 +19,16 @@ namespace ifxtype {
 inline constexpr int kChar = 0;
 inline constexpr int kSmallInt = 1;
 inline constexpr int kInteger = 2;
-inline constexpr int kFloat = 3;       ///< 8-byte IEEE 754 double
-inline constexpr int kSmallFloat = 4;  ///< 4-byte IEEE 754 single
+inline constexpr int kFloat = 3;      ///< 8-byte IEEE 754 double
+inline constexpr int kSmallFloat = 4; ///< 4-byte IEEE 754 single
 inline constexpr int kDecimal = 5;
 inline constexpr int kSerial = 6;
 inline constexpr int kDate = 7;
 inline constexpr int kDatetime = 10;
-inline constexpr int kByte = 11;       ///< simple large object
-inline constexpr int kText = 12;       ///< simple large object
+inline constexpr int kByte = 11; ///< simple large object
+inline constexpr int kText = 12; ///< simple large object
 inline constexpr int kVarchar = 13;
-inline constexpr int kInterval = 14;   ///< both classes; the qualifier says which
+inline constexpr int kInterval = 14; ///< both classes; the qualifier says which
 inline constexpr int kNVarchar = 16;
 /// BOOLEAN, BLOB and CLOB all describe as 41 with a nonzero extendedId;
 /// ColumnDesc::extendedTypeName tells them apart. Fetching needs the
@@ -135,7 +135,7 @@ inline constexpr std::uint16_t kBooleanBindPrecision = 1;
 /// carry). The transform is its own inverse. Zero is exponent 0x80 with an
 /// all-zero mantissa; NULL is all zero bytes. Returns an exact decimal string.
 [[nodiscard]] std::expected<std::optional<std::string>, Error> decodeDecimal(std::span<const std::byte> raw,
-                                                                               unsigned precision, unsigned scale);
+                                                                             unsigned precision, unsigned scale);
 
 /// DECIMAL bind value plus the precision field to send with it. For DECIMAL
 /// the field is the value's own scale, not the column's.
@@ -158,12 +158,12 @@ struct DecimalBindEncoding {
 /// qualifier byte holds start/end TU codes: YEAR=0, MONTH=2, DAY=4, HOUR=6,
 /// MINUTE=8, SECOND=10, FRACTION(n)=10+n. NULL is all zero bytes.
 [[nodiscard]] std::expected<std::optional<DatetimeValue>, Error> decodeDatetime(std::span<const std::byte> raw,
-                                                                                  std::uint32_t encodedLength);
+                                                                                std::uint32_t encodedLength);
 
 /// DATETIME bind value: a u16 length followed by the packed digits, the same
 /// framing as encodeDecimal. Fields outside the qualifier are ignored.
 [[nodiscard]] std::expected<std::vector<std::byte>, Error> encodeDatetime(const DatetimeValue& value,
-                                                                            std::uint32_t encodedLength);
+                                                                          std::uint32_t encodedLength);
 
 /// YEAR-MONTH class INTERVAL, returned as total months (negative if the
 /// interval is negative).
@@ -175,25 +175,25 @@ struct DecimalBindEncoding {
 /// When totalDigits is odd, the spare digit slot sits at the most
 /// significant end. Zero is exponent 0x80 with an all-zero mantissa; NULL is
 /// all zero bytes.
-[[nodiscard]] std::expected<std::optional<std::int64_t>, Error> decodeIntervalYearMonth(
-    std::span<const std::byte> raw, std::uint32_t encodedLength);
+[[nodiscard]] std::expected<std::optional<std::int64_t>, Error> decodeIntervalYearMonth(std::span<const std::byte> raw,
+                                                                                        std::uint32_t encodedLength);
 
 /// DAY-FRACTION class INTERVAL. Same un-normalization as the YEAR-MONTH
 /// class; each field after the leading one contributes two digits, and
 /// FRACTION digits follow SECOND as in DATETIME.
-[[nodiscard]] std::expected<std::optional<IntervalDayFractionValue>, Error> decodeIntervalDayFraction(
-    std::span<const std::byte> raw, std::uint32_t encodedLength);
+[[nodiscard]] std::expected<std::optional<IntervalDayFractionValue>, Error>
+decodeIntervalDayFraction(std::span<const std::byte> raw, std::uint32_t encodedLength);
 
 /// INTERVAL bind values are not the inverse of the fetch format: the mantissa
 /// is laid out at the qualifier's full field widths, with no leading-zero
 /// stripping, and the exponent is always (totalDigits + 10 - end + 1) / 2.
 /// The server normalizes on its side.
 [[nodiscard]] std::expected<std::vector<std::byte>, Error> encodeIntervalYearMonth(std::int64_t months,
-                                                                                       std::uint32_t encodedLength);
+                                                                                   std::uint32_t encodedLength);
 /// See encodeIntervalYearMonth. `value.fractionDigits` is ignored; the
 /// qualifier alone sets the FRACTION width.
-[[nodiscard]] std::expected<std::vector<std::byte>, Error> encodeIntervalDayFraction(
-    const IntervalDayFractionValue& value, std::uint32_t encodedLength);
+[[nodiscard]] std::expected<std::vector<std::byte>, Error>
+encodeIntervalDayFraction(const IntervalDayFractionValue& value, std::uint32_t encodedLength);
 
 /// BYTE/TEXT columns carry a 56-byte descriptor in the row, not the data.
 ///

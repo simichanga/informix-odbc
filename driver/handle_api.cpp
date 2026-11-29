@@ -5,7 +5,8 @@ using namespace ifxodbc;
 
 extern "C" {
 
-IFXODBC_EXPORT SQLRETURN SQL_API SQLAllocHandle(SQLSMALLINT HandleType, SQLHANDLE InputHandle, SQLHANDLE* OutputHandlePtr) {
+IFXODBC_EXPORT SQLRETURN SQL_API SQLAllocHandle(SQLSMALLINT HandleType, SQLHANDLE InputHandle,
+                                                SQLHANDLE* OutputHandlePtr) {
     if (!OutputHandlePtr) return SQL_INVALID_HANDLE;
 
     switch (HandleType) {
@@ -25,26 +26,17 @@ IFXODBC_EXPORT SQLRETURN SQL_API SQLAllocHandle(SQLSMALLINT HandleType, SQLHANDL
             *OutputHandlePtr = new OdbcStatement(conn);
             return SQL_SUCCESS;
         }
-        default:
-            *OutputHandlePtr = SQL_NULL_HANDLE;
-            return SQL_ERROR;  // SQL_HANDLE_DESC is not supported
+        default: *OutputHandlePtr = SQL_NULL_HANDLE; return SQL_ERROR; // SQL_HANDLE_DESC is not supported
     }
 }
 
 IFXODBC_EXPORT SQLRETURN SQL_API SQLFreeHandle(SQLSMALLINT HandleType, SQLHANDLE Handle) {
     if (!Handle) return SQL_INVALID_HANDLE;
     switch (HandleType) {
-        case SQL_HANDLE_ENV:
-            delete static_cast<OdbcEnv*>(Handle);
-            return SQL_SUCCESS;
-        case SQL_HANDLE_DBC:
-            delete static_cast<OdbcConnection*>(Handle);
-            return SQL_SUCCESS;
-        case SQL_HANDLE_STMT:
-            delete static_cast<OdbcStatement*>(Handle);
-            return SQL_SUCCESS;
-        default:
-            return SQL_ERROR;
+        case SQL_HANDLE_ENV: delete static_cast<OdbcEnv*>(Handle); return SQL_SUCCESS;
+        case SQL_HANDLE_DBC: delete static_cast<OdbcConnection*>(Handle); return SQL_SUCCESS;
+        case SQL_HANDLE_STMT: delete static_cast<OdbcStatement*>(Handle); return SQL_SUCCESS;
+        default: return SQL_ERROR;
     }
 }
 

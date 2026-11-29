@@ -18,7 +18,7 @@ namespace ifxsqli {
 class SqliConnection {
 public:
     [[nodiscard]] static std::expected<SqliConnection, Error> connect(const std::string& host, int port,
-                                                                       const ConnectParams& params);
+                                                                      const ConnectParams& params);
 
     /// Sends SQ_EXIT and waits for the server's acknowledgement. Call at most
     /// once; the destructor closes the socket regardless.
@@ -71,7 +71,7 @@ public:
     /// ifx_lo_create opens a new LOB, SQ_LODATA writes the content, and
     /// ifx_lo_close releases the descriptor.
     [[nodiscard]] std::expected<std::vector<std::byte>, Error> createSmartLob(std::string_view tableDotColumn,
-                                                                                std::span<const std::byte> content);
+                                                                              std::span<const std::byte> content);
 
     [[nodiscard]] TcpSocket& transport() { return sock_; }
 

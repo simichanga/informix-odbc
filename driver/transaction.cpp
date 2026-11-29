@@ -13,7 +13,8 @@ IFXODBC_EXPORT SQLRETURN SQL_API SQLEndTran(SQLSMALLINT HandleType, SQLHANDLE Ha
         // SQL_HANDLE_ENV isn't supported: environments don't track their connections.
         auto* env = static_cast<OdbcEnv*>(Handle);
         env->diag.clear();
-        postDriverError(env->diag, "HYC00", "SQLEndTran(SQL_HANDLE_ENV) is not yet implemented; call it per-connection");
+        postDriverError(env->diag, "HYC00",
+                        "SQLEndTran(SQL_HANDLE_ENV) is not yet implemented; call it per-connection");
         return SQL_ERROR;
     }
     if (HandleType != SQL_HANDLE_DBC) return SQL_INVALID_HANDLE;
@@ -29,8 +30,7 @@ IFXODBC_EXPORT SQLRETURN SQL_API SQLEndTran(SQLSMALLINT HandleType, SQLHANDLE Ha
         return SQL_SUCCESS;
     }
 
-    auto result =
-        (CompletionType == SQL_COMMIT) ? conn->sqli->commitTransaction() : conn->sqli->rollbackTransaction();
+    auto result = (CompletionType == SQL_COMMIT) ? conn->sqli->commitTransaction() : conn->sqli->rollbackTransaction();
     conn->transactionOpen = false;
     if (!result) {
         postSqliError(conn->diag, result.error());

@@ -47,7 +47,7 @@ void check(const char* label, bool condition) {
 // Binds `literal` into col_decimal and reads it back. Covers the positive and
 // zero exponent forms, which a self round trip can't prove the server accepts.
 [[nodiscard]] bool checkDecimalRoundTrip(const std::string& host, int port, const ConnectParams& params,
-                                          const char* literal) {
+                                         const char* literal) {
     auto conn = SqliConnection::connect(host, port, params);
     if (!conn) {
         std::fprintf(stderr, "connect failed: %s\n", conn.error().message.c_str());
@@ -165,7 +165,7 @@ void check(const char* label, bool condition) {
 // on fetch, so this checks that the server accepts the unstripped bind form.
 // Run for +43 and -43.
 [[nodiscard]] bool checkIntervalYearMonthRoundTrip(const std::string& host, int port, const ConnectParams& params,
-                                                    std::int64_t months) {
+                                                   std::int64_t months) {
     auto conn = SqliConnection::connect(host, port, params);
     if (!conn) {
         std::fprintf(stderr, "connect failed: %s\n", conn.error().message.c_str());
@@ -225,7 +225,7 @@ void check(const char* label, bool condition) {
 // INTERVAL DAY(4) TO FRACTION(3) through bind and fetch, positive and
 // negative, with a value that strips on fetch.
 [[nodiscard]] bool checkIntervalDayFractionRoundTrip(const std::string& host, int port, const ConnectParams& params,
-                                                      const IntervalDayFractionValue& value) {
+                                                     const IntervalDayFractionValue& value) {
     auto conn = SqliConnection::connect(host, port, params);
     if (!conn) {
         std::fprintf(stderr, "connect failed: %s\n", conn.error().message.c_str());
@@ -301,10 +301,14 @@ void check(const char* label, bool condition) {
     }
     // BOOLEAN needs owner and name even when NULL.
     std::vector<BindParam> params2{
-        makeBind(ifxtype::kSmallInt, true, {}, 0), makeBind(ifxtype::kInteger, true, {}, 0),
-        makeBind(ifxtype::kBigInt, true, {}, 0),   makeBind(ifxtype::kDate, true, {}, 0),
-        makeBind(ifxtype::kDecimal, true, {}, 0),  makeBind(ifxtype::kDatetime, true, {}, 0),
-        makeBind(ifxtype::kFloat, true, {}, 0),    makeBind(ifxtype::kSmallFloat, true, {}, 0),
+        makeBind(ifxtype::kSmallInt, true, {}, 0),
+        makeBind(ifxtype::kInteger, true, {}, 0),
+        makeBind(ifxtype::kBigInt, true, {}, 0),
+        makeBind(ifxtype::kDate, true, {}, 0),
+        makeBind(ifxtype::kDecimal, true, {}, 0),
+        makeBind(ifxtype::kDatetime, true, {}, 0),
+        makeBind(ifxtype::kFloat, true, {}, 0),
+        makeBind(ifxtype::kSmallFloat, true, {}, 0),
         makeBind(ifxtype::kBooleanBindType, true, {}, 0, std::string("informix"), std::string("boolean"))};
     if (auto r = insertStmt->execute(params2); !r) {
         std::fprintf(stderr, "execute insert failed: %s\n", r.error().message.c_str());
@@ -341,8 +345,7 @@ void check(const char* label, bool condition) {
     auto booleanVal = decodeBoolean((**row)[8]);
     if (auto r = selectStmt->close(); !r) return false;
     if (auto r = selectStmt->release(); !r) return false;
-    if (auto r = conn->executeCommand("delete from bind_probe where col_char is null and col_varchar is null");
-        !r)
+    if (auto r = conn->executeCommand("delete from bind_probe where col_char is null and col_varchar is null"); !r)
         return false;
     if (auto r = conn->disconnectOrderly(); !r) return false;
     if (!smallintVal || !integerVal || !bigintVal || !dateVal || !decimalVal || !datetimeVal || !floatVal ||
@@ -398,8 +401,7 @@ bool isSimpleLobNull(std::span<const std::byte> descriptor) {
         if (auto r = insertStmt->release(); !r) return false;
     }
     {
-        auto insertStmt =
-            SqliStatement::prepare(*conn, "insert into bind_probe (col_text, col_integer) values (?, ?)");
+        auto insertStmt = SqliStatement::prepare(*conn, "insert into bind_probe (col_text, col_integer) values (?, ?)");
         if (!insertStmt) {
             std::fprintf(stderr, "prepare insert(null text) failed: %s\n", insertStmt.error().message.c_str());
             return false;
@@ -407,8 +409,8 @@ bool isSimpleLobNull(std::span<const std::byte> descriptor) {
         BindParam nullTextParam;
         nullTextParam.ifxType = ifxtype::kText;
         nullTextParam.isNull = true;
-        std::vector<BindParam> params2{nullTextParam,
-                                        makeBind(ifxtype::kInteger, false, encodeInteger(424242), kIntegerBindPrecision)};
+        std::vector<BindParam> params2{
+            nullTextParam, makeBind(ifxtype::kInteger, false, encodeInteger(424242), kIntegerBindPrecision)};
         if (auto r = insertStmt->execute(params2); !r) {
             std::fprintf(stderr, "execute insert(null text) failed: %s\n", r.error().message.c_str());
             return false;
@@ -437,9 +439,9 @@ bool isSimpleLobNull(std::span<const std::byte> descriptor) {
         if (auto r = insertStmt->release(); !r) return false;
     }
 
-    auto selectStmt = SqliStatement::prepare(
-        *conn, "select col_text, col_integer, col_byte from bind_probe"
-               " where col_text is not null or col_integer = 424242 or col_byte is not null");
+    auto selectStmt =
+        SqliStatement::prepare(*conn, "select col_text, col_integer, col_byte from bind_probe"
+                                      " where col_text is not null or col_integer = 424242 or col_byte is not null");
     if (!selectStmt) {
         std::fprintf(stderr, "prepare select failed: %s\n", selectStmt.error().message.c_str());
         return false;
@@ -484,7 +486,10 @@ bool isSimpleLobNull(std::span<const std::byte> descriptor) {
             bool match = content->size() == bigBytes.size();
             if (match) {
                 for (std::size_t i = 0; i < content->size(); ++i) {
-                    if ((*content)[i] != bigBytes[i]) { match = false; break; }
+                    if ((*content)[i] != bigBytes[i]) {
+                        match = false;
+                        break;
+                    }
                 }
             }
             check("5000-byte BYTE bind (multi-chunk write) round-trips exactly", match);
@@ -564,20 +569,18 @@ bool isSimpleLobNull(std::span<const std::byte> descriptor) {
     std::vector<BindParam> params2;
     params2.push_back(makeBind(ifxtype::kSmallInt, false, encodeSmallInt(-12345), kSmallIntBindPrecision));
     params2.push_back(makeBind(ifxtype::kInteger, false, encodeInteger(1234567890), kIntegerBindPrecision));
+    params2.push_back(makeBind(ifxtype::kBigInt, false, encodeBigInt(123456789012345), kBigIntBindPrecision));
     params2.push_back(
-        makeBind(ifxtype::kBigInt, false, encodeBigInt(123456789012345), kBigIntBindPrecision));
-    params2.push_back(makeBind(ifxtype::kChar, false, encodeChar(charValue),
-                                 static_cast<std::uint16_t>(charValue.size())));
-    params2.push_back(makeBind(ifxtype::kVarchar, false, encodeChar(varcharValue),
-                                 static_cast<std::uint16_t>(varcharValue.size())));
+        makeBind(ifxtype::kChar, false, encodeChar(charValue), static_cast<std::uint16_t>(charValue.size())));
+    params2.push_back(
+        makeBind(ifxtype::kVarchar, false, encodeChar(varcharValue), static_cast<std::uint16_t>(varcharValue.size())));
     params2.push_back(makeBind(ifxtype::kDate, false, encodeDateUnixDays(dateUnixDays), 4));
     params2.push_back(makeBind(ifxtype::kDecimal, false, decimalEncoded->data, decimalEncoded->scale));
-    params2.push_back(makeBind(ifxtype::kDatetime, false, *datetimeEncoded,
-                                 static_cast<std::uint16_t>(kYearToSecond)));
+    params2.push_back(makeBind(ifxtype::kDatetime, false, *datetimeEncoded, static_cast<std::uint16_t>(kYearToSecond)));
     params2.push_back(makeBind(ifxtype::kFloat, false, encodeFloat(3.14159), kFloatBindPrecision));
     params2.push_back(makeBind(ifxtype::kSmallFloat, false, encodeSmallFloat(2.5f), kSmallFloatBindPrecision));
     params2.push_back(makeBind(ifxtype::kBooleanBindType, false, encodeBoolean(true), kBooleanBindPrecision,
-                                 std::string("informix"), std::string("boolean")));
+                               std::string("informix"), std::string("boolean")));
     // col_datetime_frac isn't exercised here - see checkDatetimeFractionRoundTrip.
     params2.push_back(makeBind(ifxtype::kDatetime, true, {}, 0));
     if (auto r = insertStmt->execute(params2); !r) {
@@ -587,11 +590,11 @@ bool isSimpleLobNull(std::span<const std::byte> descriptor) {
     if (auto r = insertStmt->close(); !r) return false;
     if (auto r = insertStmt->release(); !r) return false;
 
-    auto selectStmt = SqliStatement::prepare(*conn,
-                                              "select col_smallint, col_integer, col_bigint, col_char, col_varchar,"
-                                              " col_date, col_decimal, col_datetime, col_float, col_smallfloat,"
-                                              " col_boolean"
-                                              " from bind_probe");
+    auto selectStmt =
+        SqliStatement::prepare(*conn, "select col_smallint, col_integer, col_bigint, col_char, col_varchar,"
+                                      " col_date, col_decimal, col_datetime, col_float, col_smallfloat,"
+                                      " col_boolean"
+                                      " from bind_probe");
     if (!selectStmt) {
         std::fprintf(stderr, "prepare select failed: %s\n", selectStmt.error().message.c_str());
         return false;
@@ -636,9 +639,9 @@ bool isSimpleLobNull(std::span<const std::byte> descriptor) {
     check("bound DATE round-trips", dateVal->has_value() && **dateVal == dateUnixDays);
     check("bound DECIMAL round-trips", decimalVal->has_value() && **decimalVal == "-12345.67");
     check("bound DATETIME round-trips", datetimeVal->has_value() && (*datetimeVal)->year == 2026 &&
-                                             (*datetimeVal)->month == 7 && (*datetimeVal)->day == 29 &&
-                                             (*datetimeVal)->hour == 12 && (*datetimeVal)->minute == 34 &&
-                                             (*datetimeVal)->second == 56);
+                                            (*datetimeVal)->month == 7 && (*datetimeVal)->day == 29 &&
+                                            (*datetimeVal)->hour == 12 && (*datetimeVal)->minute == 34 &&
+                                            (*datetimeVal)->second == 56);
     check("bound FLOAT round-trips", floatVal->has_value() && **floatVal == 3.14159);
     check("bound SMALLFLOAT round-trips", smallfloatVal->has_value() && **smallfloatVal == 2.5f);
     check("bound BOOLEAN round-trips", booleanVal->has_value() && **booleanVal == true);

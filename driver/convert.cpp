@@ -15,18 +15,17 @@ std::string formatDate(std::int32_t unixDays) {
     sys_days days{std::chrono::days{unixDays}};
     year_month_day ymd{days};
     char buf[16];
-    std::snprintf(buf, sizeof(buf), "%04d-%02u-%02u", static_cast<int>(ymd.year()),
-                  static_cast<unsigned>(ymd.month()), static_cast<unsigned>(ymd.day()));
+    std::snprintf(buf, sizeof(buf), "%04d-%02u-%02u", static_cast<int>(ymd.year()), static_cast<unsigned>(ymd.month()),
+                  static_cast<unsigned>(ymd.day()));
     return buf;
 }
 
 std::string formatDatetime(const ifxsqli::DatetimeValue& dt) {
     char buf[48];
     int len = std::snprintf(buf, sizeof(buf), "%04d-%02d-%02d %02d:%02d:%02d", dt.year, dt.month, dt.day, dt.hour,
-                             dt.minute, dt.second);
+                            dt.minute, dt.second);
     if (dt.fractionDigits > 0 && len > 0 && static_cast<std::size_t>(len) < sizeof(buf)) {
-        std::snprintf(buf + len, sizeof(buf) - static_cast<std::size_t>(len), ".%0*d", dt.fractionDigits,
-                      dt.fraction);
+        std::snprintf(buf + len, sizeof(buf) - static_cast<std::size_t>(len), ".%0*d", dt.fractionDigits, dt.fraction);
     }
     return buf;
 }
@@ -56,8 +55,7 @@ std::string formatIntervalYearMonth(std::int64_t months) {
 
 // Renders like dbaccess. Only the fields from `start` to `wholeEnd` are
 // printed, and the leading one is unpadded and carries the sign.
-std::string formatIntervalDayFraction(const ifxsqli::IntervalDayFractionValue& iv, unsigned start,
-                                       unsigned wholeEnd) {
+std::string formatIntervalDayFraction(const ifxsqli::IntervalDayFractionValue& iv, unsigned start, unsigned wholeEnd) {
     char buf[64];
     long long leadingValue = 0;
     switch (start) {
@@ -82,8 +80,7 @@ std::string formatIntervalDayFraction(const ifxsqli::IntervalDayFractionValue& i
         len += std::snprintf(buf + len, sizeof(buf) - static_cast<std::size_t>(len), "%s%02lld", sep, value);
     }
     if (iv.fractionDigits > 0 && len > 0 && static_cast<std::size_t>(len) < sizeof(buf)) {
-        std::snprintf(buf + len, sizeof(buf) - static_cast<std::size_t>(len), ".%0*d", iv.fractionDigits,
-                      iv.fraction);
+        std::snprintf(buf + len, sizeof(buf) - static_cast<std::size_t>(len), ".%0*d", iv.fractionDigits, iv.fraction);
     }
     return buf;
 }
@@ -91,7 +88,7 @@ std::string formatIntervalDayFraction(const ifxsqli::IntervalDayFractionValue& i
 } // namespace
 
 std::expected<CellText, ifxsqli::Error> formatCellAsText(const ifxsqli::ColumnDesc& col,
-                                                          std::span<const std::byte> raw) {
+                                                         std::span<const std::byte> raw) {
     using namespace ifxsqli;
     switch (col.ifxType) {
         case ifxtype::kSmallInt: {
@@ -181,9 +178,8 @@ std::expected<CellText, ifxsqli::Error> formatCellAsText(const ifxsqli::ColumnDe
             return CellText{false, formatIntervalDayFraction(**v, startCode, wholeEnd)};
         }
         default:
-            return std::unexpected(
-                Error{ErrorKind::Protocol,
-                      "column type " + std::to_string(col.ifxType) + " has no text conversion yet"});
+            return std::unexpected(Error{ErrorKind::Protocol,
+                                         "column type " + std::to_string(col.ifxType) + " has no text conversion yet"});
     }
 }
 

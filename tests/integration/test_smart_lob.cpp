@@ -41,17 +41,17 @@ std::vector<std::byte> toBytes(const std::string& s) {
 // Binds a locator as an ordinary column value (owner "informix", precision
 // 72), unlike the empty owner fastpath arguments use.
 [[nodiscard]] std::expected<void, Error> insertRow(SqliConnection& conn, const std::string& table,
-                                                     const std::string& column, int id,
-                                                     std::span<const std::byte> locator, const std::string& extType) {
+                                                   const std::string& column, int id,
+                                                   std::span<const std::byte> locator, const std::string& extType) {
     auto stmt = SqliStatement::prepare(conn, "insert into " + table + " (id, " + column + ") values (?, ?)");
     if (!stmt) return std::unexpected(stmt.error());
 
     BindParam idParam;
     idParam.ifxType = ifxtype::kInteger;
     idParam.data = {std::byte{static_cast<unsigned char>((id >> 24) & 0xFF)},
-                     std::byte{static_cast<unsigned char>((id >> 16) & 0xFF)},
-                     std::byte{static_cast<unsigned char>((id >> 8) & 0xFF)},
-                     std::byte{static_cast<unsigned char>(id & 0xFF)}};
+                    std::byte{static_cast<unsigned char>((id >> 16) & 0xFF)},
+                    std::byte{static_cast<unsigned char>((id >> 8) & 0xFF)},
+                    std::byte{static_cast<unsigned char>(id & 0xFF)}};
 
     BindParam lobParam;
     lobParam.ifxType = ifxtype::kUdt;
@@ -73,8 +73,9 @@ std::vector<std::byte> toBytes(const std::string& s) {
 // Reads column `column` from `table` where id = `id`, on whatever
 // connection is passed in, and fetches its smart-LOB content.
 [[nodiscard]] std::expected<std::vector<std::byte>, Error> readLob(SqliConnection& conn, const std::string& table,
-                                                                     const std::string& column, int id) {
-    auto stmt = SqliStatement::prepare(conn, "select " + column + " from " + table + " where id = " + std::to_string(id));
+                                                                   const std::string& column, int id) {
+    auto stmt =
+        SqliStatement::prepare(conn, "select " + column + " from " + table + " where id = " + std::to_string(id));
     if (!stmt) return std::unexpected(stmt.error());
     if (auto r = stmt->execute(); !r) return std::unexpected(r.error());
 
@@ -90,8 +91,8 @@ std::vector<std::byte> toBytes(const std::string& s) {
 }
 
 [[nodiscard]] bool runOneColumn(const std::string& host, int port, const ConnectParams& params,
-                                 const std::string& table, const std::string& column, const std::string& extType,
-                                 int id, const std::string& content) {
+                                const std::string& table, const std::string& column, const std::string& extType, int id,
+                                const std::string& content) {
     std::printf("%s column:\n", extType.c_str());
 
     // Create + write on one connection.
@@ -161,7 +162,7 @@ std::vector<std::byte> toBytes(const std::string& s) {
         return false;
     }
     if (auto r = setup->executeCommand("create table " + table +
-                                        " (id integer, b blob, c clob) put b in (sbspace1), c in (sbspace1)");
+                                       " (id integer, b blob, c clob) put b in (sbspace1), c in (sbspace1)");
         !r) {
         std::fprintf(stderr, "create table failed: %s\n", r.error().message.c_str());
         return false;

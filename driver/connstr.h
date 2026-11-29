@@ -1,6 +1,5 @@
 #pragma once
 
-
 #include <map>
 #include <string>
 #include <string_view>
@@ -13,6 +12,6 @@ namespace ifxodbc {
 
 /// The first of `names` present in `attrs`, or `fallback`.
 [[nodiscard]] std::string lookupAny(const std::map<std::string, std::string>& attrs,
-                                     std::initializer_list<const char*> names, std::string fallback = "");
+                                    std::initializer_list<const char*> names, std::string fallback = "");
 
 } // namespace ifxodbc
