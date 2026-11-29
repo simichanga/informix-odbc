@@ -197,6 +197,18 @@ std::expected<NativeConvertResult, Error> writeNativeCell(const ColumnDesc& col,
         }
         case SQL_C_TYPE_DATE:
         case SQL_C_DATE: {
+            if (col.ifxType == ifxtype::kDatetime) {
+                auto v = decodeDatetime(raw, col.encodedLength);
+                if (!v) return std::unexpected(v.error());
+                if (!*v) {
+                    if (strLenOrIndPtr) *strLenOrIndPtr = SQL_NULL_DATA;
+                    return NativeConvertResult{NativeConvertStatus::kNull};
+                }
+                auto ts = timestampStructFromDatetime(**v);
+                if (targetValuePtr) *static_cast<SQL_DATE_STRUCT*>(targetValuePtr) = {ts.year, ts.month, ts.day};
+                if (strLenOrIndPtr) *strLenOrIndPtr = sizeof(SQL_DATE_STRUCT);
+                return NativeConvertResult{NativeConvertStatus::kOk};
+            }
             if (col.ifxType != ifxtype::kDate) return NativeConvertResult{NativeConvertStatus::kUnsupported};
             auto v = decodeDateUnixDays(raw);
             if (!v) return std::unexpected(v.error());
@@ -210,6 +222,19 @@ std::expected<NativeConvertResult, Error> writeNativeCell(const ColumnDesc& col,
         }
         case SQL_C_TYPE_TIMESTAMP:
         case SQL_C_TIMESTAMP: {
+            if (col.ifxType == ifxtype::kDate) {
+                auto v = decodeDateUnixDays(raw);
+                if (!v) return std::unexpected(v.error());
+                if (!*v) {
+                    if (strLenOrIndPtr) *strLenOrIndPtr = SQL_NULL_DATA;
+                    return NativeConvertResult{NativeConvertStatus::kNull};
+                }
+                auto d = dateStructFromUnixDays(**v);
+                if (targetValuePtr)
+                    *static_cast<SQL_TIMESTAMP_STRUCT*>(targetValuePtr) = {d.year, d.month, d.day, 0, 0, 0, 0};
+                if (strLenOrIndPtr) *strLenOrIndPtr = sizeof(SQL_TIMESTAMP_STRUCT);
+                return NativeConvertResult{NativeConvertStatus::kOk};
+            }
             if (col.ifxType != ifxtype::kDatetime) return NativeConvertResult{NativeConvertStatus::kUnsupported};
             auto v = decodeDatetime(raw, col.encodedLength);
             if (!v) return std::unexpected(v.error());

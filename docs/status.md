@@ -50,8 +50,8 @@ case-insensitive, and the first occurrence of a keyword wins.
 | DECIMAL(p,s), up to 32 digits | `SQL_DECIMAL` | char (exact), double | char |
 | CHAR, VARCHAR, NVARCHAR | `SQL_CHAR`/`VARCHAR` | char | char |
 | BOOLEAN | `SQL_BIT` | bit, char (`1`/`0`) | bit, char (`1`, `0`, `t`, `f`, `true`, `false`) |
-| DATE | `SQL_TYPE_DATE` | char, `SQL_DATE_STRUCT` | `SQL_DATE_STRUCT` |
-| DATETIME, any qualifier up to FRACTION(5) | `SQL_TYPE_TIMESTAMP` | char, `SQL_TIMESTAMP_STRUCT` | `SQL_TIMESTAMP_STRUCT` |
+| DATE | `SQL_TYPE_DATE` | char, `SQL_DATE_STRUCT`, `SQL_TIMESTAMP_STRUCT` | `SQL_DATE_STRUCT` |
+| DATETIME, any qualifier up to FRACTION(5) | `SQL_TYPE_TIMESTAMP` | char, `SQL_TIMESTAMP_STRUCT`, `SQL_DATE_STRUCT` | `SQL_TIMESTAMP_STRUCT` |
 | INTERVAL, both classes | `SQL_INTERVAL_*` | char | `SQL_INTERVAL_STRUCT` |
 | BYTE, BLOB | `SQL_LONGVARBINARY` | binary | binary |
 | TEXT, CLOB | `SQL_LONGVARCHAR` | char | char |

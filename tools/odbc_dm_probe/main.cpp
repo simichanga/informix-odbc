@@ -100,6 +100,20 @@ bool runFloatTest(SQLHDBC dbc) {
            SQLColAttribute(stmt, 1, SQL_DESC_OCTET_LENGTH, nullptr, 0, nullptr, &attr) == SQL_SUCCESS && attr == 8);
     expect("SQL_DESC_UNSIGNED is false",
            SQLColAttribute(stmt, 1, SQL_DESC_UNSIGNED, nullptr, 0, nullptr, &attr) == SQL_SUCCESS && attr == SQL_FALSE);
+    {
+        SQLHSTMT ds = SQL_NULL_HSTMT;
+        SQLAllocHandle(SQL_HANDLE_STMT, dbc, &ds);
+        const char* dateSql = "select DATE('2026-07-29') from systables where tabid = 1";
+        SQL_TIMESTAMP_STRUCT asTs{};
+        SQLLEN asTsInd = 0;
+        bool fetched =
+            SQLExecDirect(ds, reinterpret_cast<SQLCHAR*>(const_cast<char*>(dateSql)), SQL_NTS) == SQL_SUCCESS &&
+            SQLFetch(ds) == SQL_SUCCESS &&
+            SQLGetData(ds, 1, SQL_C_TYPE_TIMESTAMP, &asTs, sizeof(asTs), &asTsInd) == SQL_SUCCESS;
+        expect("DATE as SQL_C_TYPE_TIMESTAMP is midnight",
+               fetched && asTs.year == 2026 && asTs.month == 7 && asTs.day == 29 && asTs.hour == 0);
+        SQLFreeHandle(SQL_HANDLE_STMT, ds);
+    }
     expect("SQL_DESC_COUNT is 3",
            SQLColAttribute(stmt, 0, SQL_DESC_COUNT, nullptr, 0, nullptr, &attr) == SQL_SUCCESS && attr == 3);
 
