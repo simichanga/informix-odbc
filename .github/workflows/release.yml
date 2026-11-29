@@ -1,0 +1,66 @@
+name: release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            name: linux-x64
+          - os: windows-2025
+            name: windows-x64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - if: runner.os == 'Linux'
+        uses: ./.github/actions/setup-linux
+        with:
+          llvm-version: 21
+          agent: true
+      - if: runner.os == 'Windows'
+        uses: ilammy/msvc-dev-cmd@v1
+      - if: runner.os == 'Windows'
+        run: choco install -y ninja
+      - name: Build
+        shell: bash
+        run: |
+          extra=""
+          if [ "$RUNNER_OS" = Linux ]; then extra="-DIFX_BUILD_AGENT=ON"; fi
+          cmake --preset release $extra
+          cmake --build --preset release
+          cmake --install build/release --prefix "informix-odbc-${GITHUB_REF_NAME}-${{ matrix.name }}"
+      - name: Archive
+        shell: bash
+        run: |
+          dir="informix-odbc-${GITHUB_REF_NAME}-${{ matrix.name }}"
+          if [ "$RUNNER_OS" = Windows ]; then 7z a "$dir.zip" "$dir"; else tar czf "$dir.tar.gz" "$dir"; fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.name }}
+          path: informix-odbc-*.*z*
+
+  publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          notes=$(awk -v ver="${GITHUB_REF_NAME#v}" '
+            $0 ~ "^## \[?" ver { found = 1; next }
+            found && /^## / { exit }
+            found { print }' CHANGELOG.md)
+          gh release create "$GITHUB_REF_NAME" dist/* --title "$GITHUB_REF_NAME" --notes "$notes"

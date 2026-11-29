@@ -1,0 +1,23 @@
+name: setup-linux
+description: Install Clang, unixODBC, OpenSSL and (optionally) gRPC on Ubuntu
+inputs:
+  llvm-version:
+    required: true
+  agent:
+    required: false
+    default: 'false'
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: |
+        wget -qO /tmp/llvm.sh https://apt.llvm.org/llvm.sh
+        sudo bash /tmp/llvm.sh ${{ inputs.llvm-version }}
+        sudo apt-get install -y ninja-build unixodbc unixodbc-dev odbcinst libssl-dev \
+          clang-format-${{ inputs.llvm-version }} clang-tidy-${{ inputs.llvm-version }}
+        sudo update-alternatives --install /usr/bin/clang++ clang++ /usr/bin/clang++-${{ inputs.llvm-version }} 100
+        sudo update-alternatives --install /usr/bin/clang clang /usr/bin/clang-${{ inputs.llvm-version }} 100
+    - if: inputs.agent == 'true'
+      shell: bash
+      run: |
+        sudo apt-get install -y pkg-config libgrpc++-dev libprotobuf-dev protobuf-compiler protobuf-compiler-grpc

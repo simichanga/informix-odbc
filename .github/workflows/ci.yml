@@ -1,0 +1,127 @@
+name: ci
+
+on:
+  push:
+    branches: [master]
+    tags: ['v*']
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  LLVM_VERSION: 21
+  INFORMIX_IMAGE: ibmcom/informix-developer-database@sha256:069febf6b08d72866ad8d7b06c1caf190df423f7b407de1ce18e3d89a8f8803d
+
+jobs:
+  linux:
+    name: linux (${{ matrix.preset }})
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        preset: [ci, sanitize]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-linux
+        with:
+          llvm-version: ${{ env.LLVM_VERSION }}
+      - run: cmake --preset ${{ matrix.preset }} -DIFXODBC_WARNINGS_AS_ERRORS=ON
+      - run: cmake --build --preset ${{ matrix.preset }}
+      - run: ctest --preset ${{ matrix.preset }}
+
+  windows:
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ilammy/msvc-dev-cmd@v1
+      - name: Install Ninja
+        run: choco install -y ninja
+      - run: clang++ --version
+      - run: cmake --preset ci
+      - run: cmake --build --preset ci
+      - run: ctest --preset ci
+      - name: Package
+        run: |
+          cmake --preset release
+          cmake --build --preset release
+          cmake --install build/release --prefix dist/informix-odbc
+      - uses: actions/upload-artifact@v4
+        with:
+          name: informix-odbc-windows-x64
+          path: dist/informix-odbc
+
+  lint:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-linux
+        with:
+          llvm-version: ${{ env.LLVM_VERSION }}
+      - name: clang-format
+        run: git ls-files '*.cpp' '*.h' | xargs clang-format-${LLVM_VERSION} --dry-run --Werror
+      - name: clang-tidy
+        run: |
+          cmake --preset dev
+          git ls-files 'sqli/*.cpp' 'driver/*.cpp' 'tools/*.cpp' \
+            | xargs -P "$(nproc)" -n 1 clang-tidy-${LLVM_VERSION} -p build/dev --quiet
+
+  integration:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-linux
+        with:
+          llvm-version: ${{ env.LLVM_VERSION }}
+          agent: true
+      - name: Start Informix
+        run: |
+          docker run -d --name ifx --privileged -p 9088:9088 -e LICENSE=accept "$INFORMIX_IMAGE"
+          for i in $(seq 1 90); do
+            if docker exec ifx bash -lc 'onstat -' 2>/dev/null | grep -q 'On-Line'; then break; fi
+            sleep 5
+          done
+          docker exec ifx bash -lc 'onstat -'
+          docker exec ifx bash -lc 'echo "create database ifxodbc_test with buffered log;" | dbaccess sysmaster -'
+      - run: cmake --preset integration -DIFXODBC_WARNINGS_AS_ERRORS=ON
+      - run: cmake --build --preset integration
+      - run: ctest --preset integration
+        env:
+          IFX_DATABASE: ifxodbc_test
+      - name: Driver Manager probe
+        run: |
+          ./build/integration/tools/odbc_dm_probe/odbc_dm_probe "$PWD/build/integration/driver/libifxodbc.so" \
+            127.0.0.1 9088 informix in4mix informix ifxodbc_test | tee probe.log
+          ! grep -q '\[FAIL\]' probe.log
+      - name: isql
+        run: |
+          echo 'select tabid, tabname from systables where tabid <= 3' |
+            isql -b -k "DRIVER=$PWD/build/integration/driver/libifxodbc.so;HOST=127.0.0.1;SERVICE=9088;SERVER=informix;UID=informix;PWD=in4mix;DATABASE=sysmaster" |
+            tee isql.log
+          grep -q '3 rows fetched' isql.log
+      - name: pyodbc
+        run: |
+          python3 -m pip install --user --break-system-packages pyodbc
+          python3 tools/pyodbc_smoke.py "$PWD/build/integration/driver/libifxodbc.so"
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: agent/testclient/go.mod
+      - name: ifx-agent end to end
+        working-directory: agent/testclient
+        run: |
+          go install google.golang.org/protobuf/cmd/protoc-gen-go@v1.36.6
+          go install google.golang.org/grpc/cmd/protoc-gen-go-grpc@v1.5.1
+          mkdir -p pb
+          protoc --go_out=pb --go_opt=paths=source_relative \
+                 --go-grpc_out=pb --go-grpc_opt=paths=source_relative \
+                 -I .. ../ifx_agent.proto
+          go build -o testclient .
+          ./testclient -agent ../../build/integration/agent/ifx-agent -database ifxodbc_test -params-demo
+          ./testclient -agent ../../build/integration/agent/ifx-agent -shutdown-demo
+      - name: Server log on failure
+        if: failure()
+        run: docker logs ifx | tail -100
