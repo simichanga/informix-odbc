@@ -22,7 +22,7 @@ jobs:
       - if: runner.os == 'Linux'
         uses: ./.github/actions/setup-linux
         with:
-          llvm-version: 21
+          llvm-version: 22
           agent: true
       - if: runner.os == 'Windows'
         uses: ilammy/msvc-dev-cmd@v1
