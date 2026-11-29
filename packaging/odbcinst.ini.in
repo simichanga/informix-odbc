@@ -1,0 +1,6 @@
+; Register the driver with unixODBC:
+;   odbcinst -i -d -f odbcinst.ini
+[Informix ODBC (ifxodbc)]
+Description = Informix ODBC driver over the SQLI protocol, version @PROJECT_VERSION@
+Driver      = @LIBDIR@/libifxodbc.so
+UsageCount  = 1

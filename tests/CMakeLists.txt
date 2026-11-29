@@ -4,6 +4,7 @@ FetchContent_Declare(
   GIT_REPOSITORY https://github.com/doctest/doctest.git
   GIT_TAG v2.5.3
   SYSTEM
+  EXCLUDE_FROM_ALL
 )
 FetchContent_MakeAvailable(doctest)
 

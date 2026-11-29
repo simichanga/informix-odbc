@@ -1,0 +1,79 @@
+{
+  "version": 6,
+  "cmakeMinimumRequired": { "major": 3, "minor": 28, "patch": 0 },
+  "configurePresets": [
+    {
+      "name": "dev",
+      "displayName": "Clang, RelWithDebInfo",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/${presetName}",
+      "cacheVariables": {
+        "CMAKE_CXX_COMPILER": "clang++",
+        "CMAKE_BUILD_TYPE": "RelWithDebInfo"
+      }
+    },
+    {
+      "name": "debug",
+      "inherits": "dev",
+      "displayName": "Clang, Debug",
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug" }
+    },
+    {
+      "name": "sanitize",
+      "inherits": "dev",
+      "displayName": "Clang, Debug, ASan + UBSan",
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug", "IFXODBC_SANITIZE": "ON" }
+    },
+    {
+      "name": "integration",
+      "inherits": "dev",
+      "displayName": "Clang, with live-server tests and ifx-agent",
+      "cacheVariables": { "IFX_ENABLE_INTEGRATION_TESTS": "ON", "IFX_BUILD_AGENT": "ON" }
+    },
+    {
+      "name": "ci",
+      "inherits": "dev",
+      "displayName": "CI: warnings are errors",
+      "cacheVariables": { "IFXODBC_WARNINGS_AS_ERRORS": "ON" }
+    },
+    {
+      "name": "release",
+      "inherits": "dev",
+      "displayName": "Clang, Release, no tests",
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "Release", "IFXODBC_BUILD_TESTS": "OFF" }
+    }
+  ],
+  "buildPresets": [
+    { "name": "dev", "configurePreset": "dev" },
+    { "name": "debug", "configurePreset": "debug" },
+    { "name": "sanitize", "configurePreset": "sanitize" },
+    { "name": "integration", "configurePreset": "integration" },
+    { "name": "ci", "configurePreset": "ci" },
+    { "name": "release", "configurePreset": "release" }
+  ],
+  "testPresets": [
+    {
+      "name": "dev",
+      "configurePreset": "dev",
+      "output": { "outputOnFailure": true },
+      "filter": { "exclude": { "label": "integration" } }
+    },
+    {
+      "name": "sanitize",
+      "configurePreset": "sanitize",
+      "output": { "outputOnFailure": true },
+      "filter": { "exclude": { "label": "integration" } }
+    },
+    {
+      "name": "integration",
+      "configurePreset": "integration",
+      "output": { "outputOnFailure": true }
+    },
+    {
+      "name": "ci",
+      "configurePreset": "ci",
+      "output": { "outputOnFailure": true },
+      "filter": { "exclude": { "label": "integration" } }
+    }
+  ]
+}

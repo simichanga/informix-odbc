@@ -50,3 +50,4 @@ add_executable(ifx-agent
   ${CMAKE_SOURCE_DIR}/driver/insert_table_name.cpp
 )
 target_link_libraries(ifx-agent PRIVATE ifx_sqli ifx_agent_proto PkgConfig::GRPCXX)
+install(TARGETS ifx-agent RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
