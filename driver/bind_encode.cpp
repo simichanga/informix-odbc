@@ -125,9 +125,13 @@ BindEncodeResult encodeBindParam(SQLSMALLINT valueType, SQLSMALLINT parameterTyp
         p.precisionField = ifxsqli::kSmallFloatBindPrecision;
         return BindEncodeResult{BindEncodeStatus::kOk, std::move(p)};
     }
-    if (parameterType == SQL_BIT && (valueType == SQL_C_CHAR || valueType == SQL_C_DEFAULT)) {
-        std::string_view s = charBindValue(parameterValuePtr, strLenOrInd);
-        auto b = boolFromText(s);
+    if (parameterType == SQL_BIT && (valueType == SQL_C_BIT || valueType == SQL_C_CHAR || valueType == SQL_C_DEFAULT)) {
+        std::optional<bool> b;
+        if (valueType == SQL_C_BIT) {
+            b = *static_cast<const SQLCHAR*>(parameterValuePtr) != 0;
+        } else {
+            b = boolFromText(charBindValue(parameterValuePtr, strLenOrInd));
+        }
         if (!b) return BindEncodeResult{BindEncodeStatus::kUnsupported, {}};
         ifxsqli::BindParam p;
         p.ifxType = ifxsqli::ifxtype::kBooleanBindType;

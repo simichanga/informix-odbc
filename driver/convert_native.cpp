@@ -109,7 +109,8 @@ bool isNativeTargetType(SQLSMALLINT targetType) {
         case SQL_C_TYPE_DATE:
         case SQL_C_DATE:
         case SQL_C_TYPE_TIMESTAMP:
-        case SQL_C_TIMESTAMP: return true;
+        case SQL_C_TIMESTAMP:
+        case SQL_C_BIT: return true;
         default: return false;
     }
 }
@@ -157,6 +158,23 @@ std::expected<NativeConvertResult, Error> writeNativeCell(const ColumnDesc& col,
                 std::from_chars((*v)->data(), (*v)->data() + (*v)->size(), parsed);
                 return NativeConvertResult{writeDouble(parsed, targetValuePtr, strLenOrIndPtr)};
             }
+            if (col.ifxType == ifxtype::kFloat || col.ifxType == ifxtype::kSmallFloat) {
+                std::optional<double> value;
+                if (col.ifxType == ifxtype::kFloat) {
+                    auto v = decodeFloat(raw);
+                    if (!v) return std::unexpected(v.error());
+                    value = *v;
+                } else {
+                    auto v = decodeSmallFloat(raw);
+                    if (!v) return std::unexpected(v.error());
+                    if (*v) value = static_cast<double>(**v);
+                }
+                if (!value) {
+                    if (strLenOrIndPtr) *strLenOrIndPtr = SQL_NULL_DATA;
+                    return NativeConvertResult{NativeConvertStatus::kNull};
+                }
+                return NativeConvertResult{writeDouble(*value, targetValuePtr, strLenOrIndPtr)};
+            }
             if (!isIntegerFamily(col.ifxType)) return NativeConvertResult{NativeConvertStatus::kUnsupported};
             auto v = decodeAsInt64(col, raw);
             if (!v) return std::unexpected(v.error());
@@ -165,6 +183,18 @@ std::expected<NativeConvertResult, Error> writeNativeCell(const ColumnDesc& col,
                 return NativeConvertResult{NativeConvertStatus::kNull};
             }
             return NativeConvertResult{writeDouble(static_cast<double>(**v), targetValuePtr, strLenOrIndPtr)};
+        }
+        case SQL_C_BIT: {
+            if (col.ifxType != ifxtype::kBoolean) return NativeConvertResult{NativeConvertStatus::kUnsupported};
+            auto v = decodeBoolean(raw);
+            if (!v) return std::unexpected(v.error());
+            if (!*v) {
+                if (strLenOrIndPtr) *strLenOrIndPtr = SQL_NULL_DATA;
+                return NativeConvertResult{NativeConvertStatus::kNull};
+            }
+            if (targetValuePtr) *static_cast<SQLCHAR*>(targetValuePtr) = **v ? 1 : 0;
+            if (strLenOrIndPtr) *strLenOrIndPtr = sizeof(SQLCHAR);
+            return NativeConvertResult{NativeConvertStatus::kOk};
         }
         case SQL_C_TYPE_DATE:
         case SQL_C_DATE: {

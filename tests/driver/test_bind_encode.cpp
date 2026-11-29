@@ -99,3 +99,16 @@ TEST_CASE("encodeBindParam: DAY-FRACTION scales SQL_DAY_SECOND_STRUCT's nanoseco
     REQUIRE(expected.has_value());
     CHECK(result.param.data == *expected);
 }
+
+TEST_CASE("encodeBindParam: BOOLEAN from SQL_C_BIT and from text") {
+    SQLCHAR one = 1;
+    auto fromBit = encodeBindParam(SQL_C_BIT, SQL_BIT, &one, sizeof(one), 0, 0);
+    REQUIRE(fromBit.status == BindEncodeStatus::kOk);
+    CHECK(fromBit.param.ifxType == ifxsqli::ifxtype::kBooleanBindType);
+    CHECK(fromBit.param.data == ifxsqli::encodeBoolean(true));
+
+    char text[] = "false";
+    auto fromText = encodeBindParam(SQL_C_CHAR, SQL_BIT, text, SQL_NTS, 0, 0);
+    REQUIRE(fromText.status == BindEncodeStatus::kOk);
+    CHECK(fromText.param.data == ifxsqli::encodeBoolean(false));
+}

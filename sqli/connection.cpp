@@ -421,12 +421,12 @@ std::expected<std::pair<std::string, std::int32_t>, Error> getRoutineHandle(TcpS
     return std::make_pair(*dbName, static_cast<std::int32_t>(*handle));
 }
 
-// Plain INTEGER fastpath argument. Fastpath integers use precision 2560,
-// not the 0x0A00 of ordinary binds.
+// Plain INTEGER fastpath argument, with the same 0x0A00 precision as an
+// ordinary INTEGER bind.
 void appendFastPathIntParam(ByteWriter& w, std::int32_t value) {
     w.u16(ifxtype::kInteger);
     w.u16(0);
-    w.u16(2560);
+    w.u16(kIntegerBindPrecision);
     w.bytes(encodeInteger(value));
 }
 

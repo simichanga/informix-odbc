@@ -46,6 +46,70 @@ bool execDirect(SQLHDBC dbc, const char* sql) {
     return true;
 }
 
+// FLOAT/SMALLFLOAT as SQL_C_DOUBLE and BOOLEAN as SQL_C_BIT, the C types most
+// clients use for them.
+bool runFloatTest(SQLHDBC dbc) {
+    bool ok = true;
+    ok &= execDirect(dbc, "drop table if exists float_probe");
+    ok &= execDirect(dbc, "create table float_probe (id integer, f float, sf smallfloat, b boolean)");
+    ok &= execDirect(dbc, "insert into float_probe values (1, 2.5, -100.25, 't')");
+    ok &= execDirect(dbc, "insert into float_probe values (2, null, null, null)");
+    if (!ok) return false;
+
+    SQLHSTMT stmt = SQL_NULL_HSTMT;
+    if (SQLAllocHandle(SQL_HANDLE_STMT, dbc, &stmt) != SQL_SUCCESS) return false;
+    const char* insert = "insert into float_probe (id, b) values (3, ?)";
+    SQLCHAR bitIn = 0;
+    SQLLEN bitInLen = sizeof(bitIn);
+    if (SQLPrepare(stmt, reinterpret_cast<SQLCHAR*>(const_cast<char*>(insert)), SQL_NTS) != SQL_SUCCESS ||
+        SQLBindParameter(stmt, 1, SQL_PARAM_INPUT, SQL_C_BIT, SQL_BIT, 1, 0, &bitIn, 0, &bitInLen) != SQL_SUCCESS ||
+        SQLExecute(stmt) != SQL_SUCCESS) {
+        printDiag(SQL_HANDLE_STMT, stmt, "stmt");
+        SQLFreeHandle(SQL_HANDLE_STMT, stmt);
+        return false;
+    }
+    SQLFreeStmt(stmt, SQL_RESET_PARAMS);
+    SQLFreeStmt(stmt, SQL_CLOSE);
+
+    const char* sql = "select f, sf, b from float_probe order by id";
+    if (SQLExecDirect(stmt, reinterpret_cast<SQLCHAR*>(const_cast<char*>(sql)), SQL_NTS) != SQL_SUCCESS) {
+        printDiag(SQL_HANDLE_STMT, stmt, "stmt");
+        SQLFreeHandle(SQL_HANDLE_STMT, stmt);
+        return false;
+    }
+
+    SQLDOUBLE f = 0, sf = 0;
+    SQLLEN fInd = 0, sfInd = 0;
+    SQLBindCol(stmt, 1, SQL_C_DOUBLE, &f, 0, &fInd);
+    SQLBindCol(stmt, 2, SQL_C_DOUBLE, &sf, 0, &sfInd);
+    SQLCHAR b = 0;
+    SQLLEN bInd = 0;
+    SQLBindCol(stmt, 3, SQL_C_BIT, &b, 0, &bInd);
+
+    auto expect = [&ok](const char* label, bool cond) {
+        std::printf("  [%s] %s\n", cond ? "ok" : "FAIL", label);
+        if (!cond) ok = false;
+    };
+    SQLRETURN rc = SQLFetch(stmt);
+    expect("row 1 fetched", rc == SQL_SUCCESS);
+    expect("FLOAT 2.5", fInd == sizeof(SQLDOUBLE) && f == 2.5);
+    expect("SMALLFLOAT -100.25", sfInd == sizeof(SQLDOUBLE) && sf == -100.25);
+    expect("BOOLEAN true as SQL_C_BIT", bInd == 1 && b == 1);
+    rc = SQLFetch(stmt);
+    expect("row 2 fetched", rc == SQL_SUCCESS);
+    expect("NULL FLOAT", fInd == SQL_NULL_DATA);
+    expect("NULL SMALLFLOAT", sfInd == SQL_NULL_DATA);
+    expect("NULL BOOLEAN", bInd == SQL_NULL_DATA);
+    rc = SQLFetch(stmt);
+    expect("row 3 fetched", rc == SQL_SUCCESS);
+    expect("SQL_C_BIT bind stored false", bInd == 1 && b == 0);
+    expect("end of data", SQLFetch(stmt) == SQL_NO_DATA);
+
+    SQLFreeHandle(SQL_HANDLE_STMT, stmt);
+    execDirect(dbc, "drop table float_probe");
+    return ok;
+}
+
 // Native C type conversions and SQLRowCount for an UPDATE, against the same
 // fixture rows as test_type_probe.
 bool runNativeTypeTest(SQLHDBC dbc) {
@@ -1240,6 +1304,10 @@ int main(int argc, char** argv) {
     bool nativeOk = runNativeTypeTest(dbc);
     std::printf("native-type test: %s\n", nativeOk ? "PASS" : "FAIL");
 
+    std::printf("--- FLOAT as SQL_C_DOUBLE, BOOLEAN as SQL_C_BIT ---\n");
+    bool floatOk = runFloatTest(dbc);
+    std::printf("float test: %s\n", floatOk ? "PASS" : "FAIL");
+
     std::printf("--- diagnostics and SQLSTATEs ---\n");
     bool diagOk = runDiagnosticsTest(dbc);
     std::printf("diagnostics test: %s\n", diagOk ? "PASS" : "FAIL");
@@ -1276,8 +1344,8 @@ int main(int argc, char** argv) {
     SQLFreeHandle(SQL_HANDLE_ENV, env);
     std::printf("done.\n");
     bool disconnectOk = (rc == SQL_SUCCESS || rc == SQL_SUCCESS_WITH_INFO);
-    return (disconnectOk && nativeOk && diagOk && bindOk && smartLobBindOk && txnOk && catalogOk && columnsOk &&
-            typeInfoOk)
+    return (disconnectOk && nativeOk && floatOk && diagOk && bindOk && smartLobBindOk && txnOk && catalogOk &&
+            columnsOk && typeInfoOk)
                ? 0
                : 1;
 }
