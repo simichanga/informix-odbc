@@ -67,8 +67,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          notes=$(awk -v ver="${GITHUB_REF_NAME#v}" '
-            $0 ~ "^## \[?" ver { found = 1; next }
+          notes=$(awk -v hdr="## [${GITHUB_REF_NAME#v}]" '
+            index($0, hdr) == 1 { found = 1; next }
             found && /^## / { exit }
             found { print }' CHANGELOG.md)
           gh release create "$GITHUB_REF_NAME" dist/* --title "$GITHUB_REF_NAME" --notes "$notes"
