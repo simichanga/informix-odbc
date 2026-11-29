@@ -26,7 +26,7 @@ Manager where an ODBC function is involved.
 | `SQLGetDiagField` | Header fields only |
 | `SQLPrepare`, `SQLExecute`, `SQLExecDirect` | |
 | `SQLNumParams`, `SQLDescribeParam`, `SQLBindParameter` | Input parameters |
-| `SQLNumResultCols`, `SQLDescribeCol`, `SQLColAttribute(s)` | |
+| `SQLNumResultCols`, `SQLDescribeCol`, `SQLColAttribute(s)` | All ODBC 3 column descriptor fields |
 | `SQLBindCol`, `SQLFetch`, `SQLGetData` | Forward-only, one row per fetch. `SQLGetData` can be called repeatedly on LOBs. |
 | `SQLRowCount` | Affected rows for DML, -1 for SELECT |
 | `SQLFreeStmt`, `SQLCancel` | `SQLCancel` is a no-op since calls are synchronous |

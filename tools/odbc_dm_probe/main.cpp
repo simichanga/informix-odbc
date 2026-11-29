@@ -90,6 +90,19 @@ bool runFloatTest(SQLHDBC dbc) {
         std::printf("  [%s] %s\n", cond ? "ok" : "FAIL", label);
         if (!cond) ok = false;
     };
+    char typeName[32] = {};
+    SQLSMALLINT typeNameLen = 0;
+    SQLLEN attr = -1;
+    expect("SQL_DESC_TYPE_NAME is float", SQLColAttribute(stmt, 1, SQL_DESC_TYPE_NAME, typeName, sizeof(typeName),
+                                                          &typeNameLen, nullptr) == SQL_SUCCESS &&
+                                              std::strcmp(typeName, "float") == 0);
+    expect("SQL_DESC_OCTET_LENGTH is 8",
+           SQLColAttribute(stmt, 1, SQL_DESC_OCTET_LENGTH, nullptr, 0, nullptr, &attr) == SQL_SUCCESS && attr == 8);
+    expect("SQL_DESC_UNSIGNED is false",
+           SQLColAttribute(stmt, 1, SQL_DESC_UNSIGNED, nullptr, 0, nullptr, &attr) == SQL_SUCCESS && attr == SQL_FALSE);
+    expect("SQL_DESC_COUNT is 3",
+           SQLColAttribute(stmt, 0, SQL_DESC_COUNT, nullptr, 0, nullptr, &attr) == SQL_SUCCESS && attr == 3);
+
     SQLRETURN rc = SQLFetch(stmt);
     expect("row 1 fetched", rc == SQL_SUCCESS);
     expect("FLOAT 2.5", fInd == sizeof(SQLDOUBLE) && f == 2.5);

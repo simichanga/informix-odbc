@@ -12,6 +12,7 @@
 #include <cstdio>
 #include <cstring>
 #include <span>
+#include <string_view>
 
 using namespace ifxodbc;
 
@@ -566,6 +567,46 @@ IFXODBC_EXPORT SQLRETURN SQL_API SQLDescribeParam(SQLHSTMT StatementHandle, SQLU
 namespace {
 
 // Shared by SQLColAttribute and its ODBC 2 name SQLColAttributes.
+const char* typeNameFor(const ifxsqli::ColumnDesc& col) {
+    using namespace ifxsqli::ifxtype;
+    if (isSmartLobColumn(col)) return col.extendedTypeName == "clob" ? "clob" : "blob";
+    switch (col.ifxType) {
+        case kChar: return "char";
+        case kSmallInt: return "smallint";
+        case kInteger: return "integer";
+        case kFloat: return "float";
+        case kSmallFloat: return "smallfloat";
+        case kDecimal: return "decimal";
+        case kSerial: return "serial";
+        case kDate: return "date";
+        case kDatetime: return "datetime";
+        case kByte: return "byte";
+        case kText: return "text";
+        case kVarchar: return "varchar";
+        case kInterval: return "interval";
+        case kNVarchar: return "nvarchar";
+        case kBoolean: return "boolean";
+        case kBigInt: return "bigint";
+        case kBigSerial: return "bigserial";
+        default: return col.extendedTypeName.empty() ? "unknown" : col.extendedTypeName.c_str();
+    }
+}
+
+SQLRETURN writeStringAttribute(std::string_view value, SQLPOINTER out, SQLSMALLINT bufferLength, SQLSMALLINT* lengthPtr,
+                               DiagQueue& diag) {
+    auto len = static_cast<SQLSMALLINT>(value.size());
+    if (lengthPtr) *lengthPtr = len;
+    if (!out || bufferLength <= 0) return SQL_SUCCESS;
+    auto toCopy = std::min<SQLSMALLINT>(len, static_cast<SQLSMALLINT>(bufferLength - 1));
+    std::memcpy(out, value.data(), static_cast<std::size_t>(toCopy));
+    static_cast<char*>(out)[toCopy] = '\0';
+    if (toCopy < len) {
+        diag.push("01004", "string data, right truncated");
+        return SQL_SUCCESS_WITH_INFO;
+    }
+    return SQL_SUCCESS;
+}
+
 SQLRETURN doColAttribute(OdbcStatement* s, SQLUSMALLINT ColumnNumber, SQLUSMALLINT FieldIdentifier,
                          SQLPOINTER CharacterAttributePtr, SQLSMALLINT BufferLength, SQLSMALLINT* StringLengthPtr,
                          SQLLEN* NumericAttributePtr) {
@@ -574,46 +615,84 @@ SQLRETURN doColAttribute(OdbcStatement* s, SQLUSMALLINT ColumnNumber, SQLUSMALLI
         return SQL_ERROR;
     }
     const auto& cols = s->stmt->columns();
+    auto number = [&](SQLLEN v) {
+        if (NumericAttributePtr) *NumericAttributePtr = v;
+        return SQL_SUCCESS;
+    };
+    auto text = [&](std::string_view v) {
+        return writeStringAttribute(v, CharacterAttributePtr, BufferLength, StringLengthPtr, s->diag);
+    };
+    if (FieldIdentifier == SQL_DESC_COUNT || FieldIdentifier == SQL_COLUMN_COUNT) {
+        return number(static_cast<SQLLEN>(cols.size()));
+    }
     if (ColumnNumber < 1 || ColumnNumber > cols.size()) {
         postDriverError(s->diag, "07009", "invalid column number");
         return SQL_ERROR;
     }
     const auto& col = cols[ColumnNumber - 1];
+    const SQLSMALLINT concise = sqlTypeFor(col);
+    const bool numeric = concise == SQL_SMALLINT || concise == SQL_INTEGER || concise == SQL_BIGINT ||
+                         concise == SQL_DECIMAL || concise == SQL_REAL || concise == SQL_DOUBLE;
+    const bool character = concise == SQL_CHAR || concise == SQL_VARCHAR || concise == SQL_LONGVARCHAR;
 
     switch (FieldIdentifier) {
         case SQL_DESC_NAME:
         case SQL_COLUMN_NAME:
-        // SQL_DESC_LABEL == SQL_COLUMN_LABEL. isql reads it for column headers.
-        // Aliases aren't tracked separately, so this is the column name.
-        case SQL_COLUMN_LABEL: {
-            auto len = static_cast<SQLSMALLINT>(col.name.size());
-            auto toCopy = std::min<SQLSMALLINT>(len, static_cast<SQLSMALLINT>(BufferLength > 0 ? BufferLength - 1 : 0));
-            if (CharacterAttributePtr && BufferLength > 0) {
-                std::memcpy(CharacterAttributePtr, col.name.data(), static_cast<std::size_t>(toCopy));
-                static_cast<char*>(CharacterAttributePtr)[toCopy] = '\0';
-            }
-            if (StringLengthPtr) *StringLengthPtr = len;
-            return SQL_SUCCESS;
-        }
+        case SQL_DESC_LABEL:
+        case SQL_DESC_BASE_COLUMN_NAME: return text(col.name);
+        case SQL_DESC_TABLE_NAME:
+        case SQL_DESC_BASE_TABLE_NAME:
+        case SQL_DESC_SCHEMA_NAME:
+        case SQL_DESC_CATALOG_NAME:
+        case SQL_DESC_LITERAL_PREFIX:
+        case SQL_DESC_LITERAL_SUFFIX: return text("");
+        case SQL_DESC_TYPE_NAME:
+        case SQL_DESC_LOCAL_TYPE_NAME: return text(typeNameFor(col));
+        case SQL_DESC_CONCISE_TYPE: return number(concise);
         case SQL_DESC_TYPE:
-        case SQL_COLUMN_TYPE:
-            if (NumericAttributePtr) *NumericAttributePtr = sqlTypeFor(col);
-            return SQL_SUCCESS;
+            if (concise == SQL_TYPE_DATE || concise == SQL_TYPE_TIMESTAMP) return number(SQL_DATETIME);
+            return number(concise);
+        case SQL_DESC_DATETIME_INTERVAL_CODE:
+            if (concise == SQL_TYPE_DATE) return number(SQL_CODE_DATE);
+            if (concise == SQL_TYPE_TIMESTAMP) return number(SQL_CODE_TIMESTAMP);
+            return number(0);
         case SQL_DESC_LENGTH:
         case SQL_COLUMN_LENGTH:
-        // SQL_DESC_DISPLAY_SIZE == SQL_COLUMN_DISPLAY_SIZE.
-        case SQL_COLUMN_DISPLAY_SIZE:
-            if (NumericAttributePtr) *NumericAttributePtr = static_cast<SQLLEN>(columnSizeFor(col));
-            return SQL_SUCCESS;
+        case SQL_DESC_PRECISION:
+        case SQL_COLUMN_PRECISION:
+        case SQL_DESC_DISPLAY_SIZE: return number(static_cast<SQLLEN>(columnSizeFor(col)));
+        case SQL_DESC_OCTET_LENGTH:
+            switch (concise) {
+                case SQL_SMALLINT: return number(2);
+                case SQL_INTEGER:
+                case SQL_REAL: return number(4);
+                case SQL_BIGINT:
+                case SQL_DOUBLE: return number(8);
+                case SQL_BIT: return number(1);
+                case SQL_TYPE_DATE: return number(sizeof(SQL_DATE_STRUCT));
+                case SQL_TYPE_TIMESTAMP: return number(sizeof(SQL_TIMESTAMP_STRUCT));
+                default: return number(static_cast<SQLLEN>(columnSizeFor(col)));
+            }
         case SQL_DESC_SCALE:
-        case SQL_COLUMN_SCALE:
-            if (NumericAttributePtr) *NumericAttributePtr = decimalDigitsFor(col);
-            return SQL_SUCCESS;
+        case SQL_COLUMN_SCALE: return number(decimalDigitsFor(col));
+        case SQL_DESC_NUM_PREC_RADIX:
+            if (concise == SQL_REAL || concise == SQL_DOUBLE) return number(2);
+            return number(numeric ? 10 : 0);
         case SQL_DESC_NULLABLE:
-        case SQL_COLUMN_NULLABLE:
-            if (NumericAttributePtr) *NumericAttributePtr = col.notNull ? SQL_NO_NULLS : SQL_NULLABLE;
-            return SQL_SUCCESS;
-        default: postDriverError(s->diag, "HYC00", "SQLColAttribute field not yet supported"); return SQL_ERROR;
+        case SQL_COLUMN_NULLABLE: return number(col.notNull ? SQL_NO_NULLS : SQL_NULLABLE);
+        case SQL_DESC_UNSIGNED: return number(numeric ? SQL_FALSE : SQL_TRUE);
+        case SQL_DESC_FIXED_PREC_SCALE: return number(SQL_FALSE);
+        case SQL_DESC_AUTO_UNIQUE_VALUE:
+            return number(col.ifxType == ifxsqli::ifxtype::kSerial || col.ifxType == ifxsqli::ifxtype::kBigSerial
+                              ? SQL_TRUE
+                              : SQL_FALSE);
+        case SQL_DESC_CASE_SENSITIVE: return number(character ? SQL_TRUE : SQL_FALSE);
+        case SQL_DESC_SEARCHABLE:
+            return number(concise == SQL_LONGVARBINARY || concise == SQL_LONGVARCHAR ? SQL_PRED_NONE
+                                                                                     : SQL_PRED_SEARCHABLE);
+        case SQL_DESC_UPDATABLE: return number(SQL_ATTR_READWRITE_UNKNOWN);
+        case SQL_DESC_UNNAMED: return number(col.name.empty() ? SQL_UNNAMED : SQL_NAMED);
+        default: postDriverError(s->diag, "HY091", "invalid descriptor field identifier"); return SQL_ERROR;
     }
 }
 
